@@ -19,8 +19,14 @@ id = "GHSA-g3hv-75wg-m249"
 ignoreUntil = 2027-01-31
 reason = "minimatch 3.1.5, 9.0.9 and 10.2.6 are dev-only dependencies (via ESLint 9 and its plugins, jest 30 and tailwindcss 3) and are not in the production bundle; the fix is only in minimatch 11, a major the tooling has not adopted; tracked in #279"
 
-# --- picomatch 2 and 4: no fixed release yet; dev-only (#279)
+# --- glob 13: a second advisory, fixed only in glob 14; dev-only (#279)
 [[IgnoredVulns]]
-id = "GHSA-fc5q-39xc-vjpf"
+id = "GHSA-qxr8-q827-836c"
 ignoreUntil = 2027-01-31
-reason = "picomatch 2.3.2 and 4.0.7 are dev-only dependencies (via jest 30, tailwindcss 3 and eslint-config-next 16) and are not in the production bundle; no fixed release yet; tracked in #279"
+reason = "glob 10.5.0 and 13.0.6 are dev-only dependencies (via jest 30 and tailwindcss 3/sucrase) and are not in the production bundle; the advisory affects 13.0.6, and the fix is only in glob 14, a major the tooling has not adopted; tracked in #279"
+
+# --- minimatch 9 and 10: a second advisory, fixed only in minimatch 11; dev-only (#279)
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+ignoreUntil = 2027-01-31
+reason = "minimatch 3.1.5, 9.0.9 and 10.2.6 are dev-only dependencies (via ESLint 9 and its plugins, jest 30 and tailwindcss 3) and are not in the production bundle; the advisory affects 9.0.9 and 10.2.6, and the fix is only in minimatch 11, a major the tooling has not adopted; tracked in #279"
