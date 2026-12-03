@@ -269,6 +269,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   taller than the viewport, and the auto-scroll moved the window along with
   the message log. The log now contains those labels and scrolls itself, so
   the header and the question box stay in place.
+- Logged errors no longer write the caller's `X-API-Key` to the logs
+  ([#370](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/370)).
+  Tracebacks showed the value of every variable on each line, request headers
+  included, on standard output and in `logs/error.log`. They now show the code
+  lines only, and the frames above the one that caught the error appear only
+  with `DEBUG=true`. `LOGURU_DIAGNOSE` and `LOGURU_BACKTRACE` no longer change
+  this.
 
 ## [0.3.0] - 2026-10-29
 

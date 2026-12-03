@@ -1,5 +1,11 @@
 """
 Logging configuration using loguru.
+
+Tracebacks never show the values of variables (loguru's ``diagnose``): they would print
+request headers, ``X-API-Key`` included, and settings such as ``API_KEY`` to standard
+output and to the log files. Frames above the one that caught the error (loguru's
+``backtrace``) appear only with ``DEBUG=true``. Both are passed explicitly, so the
+``LOGURU_DIAGNOSE`` and ``LOGURU_BACKTRACE`` variables do not change them.
 """
 
 import sys
@@ -20,6 +26,10 @@ def setup_logging(app_settings: Settings | None = None) -> None:
     # Set safe default for request_id extra field
     logger.configure(extra={"request_id": "-"})
 
+    # No variable values in tracebacks (see the module docstring)
+    diagnose = False
+    backtrace = app_settings.debug
+
     # Add console handler with formatting
     logger.add(
         sys.stdout,
@@ -30,6 +40,8 @@ def setup_logging(app_settings: Settings | None = None) -> None:
         "<level>{message}</level>",
         level=app_settings.log_level,
         colorize=True,
+        backtrace=backtrace,
+        diagnose=diagnose,
     )
 
     # Add file handler for errors
@@ -45,6 +57,8 @@ def setup_logging(app_settings: Settings | None = None) -> None:
         rotation="10 MB",
         retention="1 week",
         compression="zip",
+        backtrace=backtrace,
+        diagnose=diagnose,
     )
 
     # Add file handler for all logs if debug mode
@@ -58,6 +72,8 @@ def setup_logging(app_settings: Settings | None = None) -> None:
             rotation="50 MB",
             retention="3 days",
             compression="zip",
+            backtrace=backtrace,
+            diagnose=diagnose,
         )
 
     logger.info(f"Logging initialized at level {app_settings.log_level}")
