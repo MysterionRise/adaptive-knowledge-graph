@@ -269,6 +269,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   taller than the viewport, and the auto-scroll moved the window along with
   the message log. The log now contains those labels and scrolls itself, so
   the header and the question box stay in place.
+- Quizzes are tied to their topic, their answer key is no longer guessable,
+  and their questions no longer refer to a text the student never sees
+  ([#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347),
+  [#348](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/348),
+  [#349](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/349)):
+  - **Topic.** The prompt names the topic and asks for questions about it. Of
+    10 retrieved chunks, the quiz uses the highest-ranked one that contains
+    the topic's words (`QUIZ_TOPIC_MIN_TERM_COVERAGE`, default 0.75, so a
+    topic of up to three words needs all of them). When none does, both quiz
+    routes answer the documented 404: "banana" no longer gets a quiz on
+    Hiroshima, nor "Laffer Curve" one on indifference curves. A topic without
+    a letter or a digit, such as two zero-width spaces, gets 422.
+  - **Answer key.** The options are shuffled on the server and the correct
+    answer's id moves with its text, so each position is correct about a
+    quarter of the time. The prompt example no longer puts the key on "b".
+  - **Wording.** The prompt says the student never sees the source passage
+    or option letters, and forbids "the text", "the passage", "according to
+    the context" and similar phrases, and references to an option by letter
+    or position, in questions and explanations.
 
 ## [0.3.0] - 2026-10-29
 
