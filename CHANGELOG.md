@@ -269,6 +269,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   taller than the viewport, and the auto-scroll moved the window along with
   the message log. The log now contains those labels and scrolls itself, so
   the header and the question box stay in place.
+- Learning paths, `/concepts/{c}/prerequisites` and `/concepts/{c}/dependents`
+  listed a concept once for each path length that reached it
+  ([#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351)).
+  "Monetary Policy" at depth 5 gave 15 entries for 9 concepts. Each concept now
+  comes back once, at its longest distance within the depth limit, and
+  `total_concepts` counts distinct concepts. A direct prerequisite that is also
+  reached over a longer chain now shows the longer level. The Learning Path
+  view keys steps by concept id and drops repeats, so React no longer warns
+  about duplicate keys.
 
 ## [0.3.0] - 2026-10-29
 
