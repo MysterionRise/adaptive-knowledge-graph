@@ -19,7 +19,7 @@ test.describe('Comparison Page', () => {
     ).toBeVisible();
     await expect(questionInput(page)).toHaveAttribute(
       'placeholder',
-      'e.g., What caused the American Revolution?'
+      'e.g., Why did colonists protest with the Boston Tea Party?'
     );
     // Compare is disabled until a question is entered
     await expect(compareButton(page)).toBeDisabled();
@@ -27,18 +27,18 @@ test.describe('Comparison Page', () => {
 
   test('offers US History example questions', async ({ page }) => {
     for (const question of [
-      'What caused the American Revolution?',
-      'Explain the significance of the Constitution',
-      'How did the Civil War affect society?',
+      'Why did colonists protest with the Boston Tea Party?',
+      'Why was the Spanish-American War significant for U.S. foreign policy?',
+      'What did Manifest Destiny mean and how did it shape westward expansion?',
     ]) {
       await expect(page.getByRole('button', { name: question })).toBeVisible();
     }
   });
 
   test('fills the question from an example', async ({ page }) => {
-    await page.getByRole('button', { name: 'What caused the American Revolution?' }).click();
+    await page.getByRole('button', { name: 'Why did colonists protest with the Boston Tea Party?' }).click();
 
-    await expect(questionInput(page)).toHaveValue('What caused the American Revolution?');
+    await expect(questionInput(page)).toHaveValue('Why did colonists protest with the Boston Tea Party?');
     await expect(compareButton(page)).toBeEnabled();
   });
 

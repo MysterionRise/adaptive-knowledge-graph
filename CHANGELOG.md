@@ -269,6 +269,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   taller than the viewport, and the auto-scroll moved the window along with
   the message log. The log now contains those labels and scrolls itself, so
   the header and the question box stay in place.
+- The US History example questions in the chat and on the Compare page are
+  ones the tutor answers
+  ([#340](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/340)).
+  The old starters got hedged or empty answers. The new ones are rehearsal
+  cases of the golden set that got a cited answer in every committed
+  evaluation run. Both pages read them from `frontend/lib/examples.ts`, and
+  the Compare placeholder shows the subject's first example. The `/ask`
+  OpenAPI example and `scripts/demo_client_check.sh` ask the Boston Tea Party
+  question, and the demo scripts no longer ask "What caused the American
+  Revolution?". That question stays in the golden set as a tracked failure
+  until the retrieval fix.
 
 ## [0.3.0] - 2026-10-29
 

@@ -7,10 +7,10 @@ test.describe('Chat — Integration', () => {
 
     // Default subject (us_history) should show relevant examples
     await expect(
-      page.getByText('What caused the American Revolution?')
+      page.getByText('Why was the Spanish-American War significant for U.S. foreign policy?')
     ).toBeVisible({ timeout: DATA_TIMEOUT });
     await expect(
-      page.getByText('Explain the significance of the Constitution')
+      page.getByText('Why did colonists protest with the Boston Tea Party?')
     ).toBeVisible();
   });
 
@@ -82,7 +82,7 @@ test.describe('Chat — Integration', () => {
 
     // Click the first example question button
     const exampleBtn = page.locator('button', {
-      hasText: 'What caused the American Revolution?',
+      hasText: 'Why was the Spanish-American War significant for U.S. foreign policy?',
     });
     await exampleBtn.click();
 

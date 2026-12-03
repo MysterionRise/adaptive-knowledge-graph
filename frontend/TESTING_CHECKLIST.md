@@ -40,7 +40,7 @@ invented numbers.
 
 ## 3. AI Tutor (`/chat`)
 
-- [ ] The example questions match the selected subject (for US History, for example, "What caused the American Revolution?")
+- [ ] The example questions match the selected subject (for US History, for example, "Why was the Spanish-American War significant for U.S. foreign policy?")
 - [ ] Sending is disabled for an empty input; Enter and the Send button both submit
 - [ ] The answer streams in, then shows citations, source snippets with scores and the model name
 - [ ] With KG expansion on, expanded concepts are listed; turning it off removes them

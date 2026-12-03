@@ -41,10 +41,10 @@ test.describe('Chat Page', () => {
 
   test('shows US History example questions', async ({ page }) => {
     for (const question of [
-      'What caused the American Revolution?',
-      'Explain the significance of the Constitution',
-      'How did the Civil War affect American society?',
-      'What was the impact of Industrialization?',
+      'Why was the Spanish-American War significant for U.S. foreign policy?',
+      'Why did colonists protest with the Boston Tea Party?',
+      'What was the Harlem Renaissance and why was it important?',
+      'What did Manifest Destiny mean and how did it shape westward expansion?',
     ]) {
       await expect(page.getByRole('button', { name: question })).toBeVisible();
     }
@@ -111,14 +111,14 @@ test.describe('Chat Page', () => {
   });
 
   test('asks an example question', async ({ page, api }) => {
-    await page.getByRole('button', { name: 'Explain the significance of the Constitution' }).click();
+    await page.getByRole('button', { name: 'Why did colonists protest with the Boston Tea Party?' }).click();
 
     await expect(
-      page.getByText('Explain the significance of the Constitution', { exact: true })
+      page.getByText('Why did colonists protest with the Boston Tea Party?', { exact: true })
     ).toBeVisible();
     await expect(page.getByText(answerText)).toBeVisible();
     expect(api.calls('POST /ask/stream')[0].postDataJSON().question).toBe(
-      'Explain the significance of the Constitution'
+      'Why did colonists protest with the Boston Tea Party?'
     );
   });
 
