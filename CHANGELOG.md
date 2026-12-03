@@ -208,6 +208,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Four advisories in the frontend's dev-only tooling, and the allowlist
+  follows them again
+  ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)):
+  `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m) and `ws` 8.23.1
+  (GHSA-37g9-w4hg-h9qr) are fixed releases within the range their parents
+  allow, so only the lock changes. New advisories for `glob` 13.0.6
+  (GHSA-qxr8-q827-836c) and `minimatch` 9.0.9 and 10.2.6
+  (GHSA-c859-jr93-m5j4) are fixed only in new majors that jest, ESLint and
+  tailwindcss 3 do not accept yet, so they are allowlisted until 2027-01-31.
+  The `picomatch` advisory GHSA-fc5q-39xc-vjpf was withdrawn on 18 November,
+  so its entry is gone. The advisory job in CI failed on `main` because of
+  these.
 - Graph builder quality
   ([#213](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/213)):
   - **Numbered names.** YAKE never ends a keyword with "I" or "II", so both
