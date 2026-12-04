@@ -220,6 +220,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The `picomatch` advisory GHSA-fc5q-39xc-vjpf was withdrawn on 18 November,
   so its entry is gone. The advisory job in CI failed on `main` because of
   these.
+- The navigation works on phones and small tablets
+  ([#359](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/359)).
+  On phones the links had no room (0 px wide up to about 440 px), and every page
+  scrolled sideways. Below 768 px a menu button now opens the links and the
+  subject picker. Escape and a click on a link in the menu close it and return
+  focus to the button. A click or focus outside the navigation, Back and Forward
+  close it too. With the subject list open in the menu, one click outside closes
+  both and reaches what it was on. When Back, Forward or a change of window
+  width hides the element that has focus, focus moves to the menu button or to
+  the links in the bar. An open subject list closes when the menu or a narrower
+  window hides it. From 420 px the bar also names the current page. When the
+  subjects fail to load, a warning next to the menu button says so (in words
+  from 640 px), and the menu offers Retry. From about 1000 px the bar looks as
+  before once the subjects have loaded. Between 768 px and that width the list
+  scrolls sideways: when a page opens, it scrolls to show that page's link, and
+  a scroll made by the user is kept until the next page. The chat's question
+  box can shrink too, so no page scrolls sideways at 320 to 390 px.
 - Graph builder quality
   ([#213](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/213)):
   - **Numbered names.** YAKE never ends a keyword with "I" or "II", so both
