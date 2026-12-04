@@ -150,6 +150,10 @@ async def get_prerequisites(
     """
     Get prerequisites for a concept up to N levels deep.
 
+    Each prerequisite is listed once. Its level is the longest PREREQ distance to the
+    concept within the depth limit, so level 1 means a direct prerequisite with no
+    longer chain.
+
     Args:
         concept_name: Name of the concept
         depth: Maximum depth to traverse (1-10, default 2)
@@ -209,6 +213,10 @@ async def get_dependents(
 ):
     """
     Get concepts that depend on this concept (reverse prerequisites).
+
+    Each dependent is listed once. Its level is the longest PREREQ distance from the
+    concept within the depth limit, so level 1 means a direct dependent with no longer
+    chain.
 
     Args:
         concept_name: Name of the concept
