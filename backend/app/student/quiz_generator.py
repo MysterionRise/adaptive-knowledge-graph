@@ -100,12 +100,13 @@ class QuizGenerator:
             subject_id: Subject identifier for multi-subject support.
                        If None, uses default_subject from config/subjects.yaml.
             rng: Random generator that shuffles the answer options; tests pass a seeded
-                one. Defaults to a new ``random.Random()``.
+                one. Defaults to ``random.SystemRandom()``, so the positions of the correct
+                answers cannot be predicted from earlier quizzes.
         """
         self.subject_id = get_subject(subject_id).id
         self.llm = get_llm_client()
         self.retriever = get_retriever(self.subject_id)
-        self._rng = rng or random.Random()
+        self._rng = rng or random.SystemRandom()
 
     async def generate_from_topic(
         self,

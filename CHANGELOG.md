@@ -275,9 +275,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     routes answer the documented 404: "banana" no longer gets a quiz on
     Hiroshima, nor "Laffer Curve" one on indifference curves. A topic without
     a letter or a digit, such as two zero-width spaces, gets 422.
-  - **Answer key.** The options are shuffled on the server and the correct
-    answer's id moves with its text, so each position is correct about a
-    quarter of the time. The prompt example no longer puts the key on "b".
+  - **Answer key.** The options are shuffled on the server, with the
+    operating system's random source, and the correct answer's id moves with
+    its text, so each position is correct about a quarter of the time. The prompt example no longer puts the key on "b".
     An LLM reply with duplicate option ids is an invalid reply (502).
   - **Wording.** The prompt says the student never sees the source passage
     or option letters, and forbids "the text", "the passage", "according to

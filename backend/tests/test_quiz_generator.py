@@ -945,6 +945,14 @@ class TestShuffle:
         # The options did move: the key is not on the LLM's letter every time
         assert {question.correct_option_id for question in quiz.questions} != {key}
 
+    def test_the_default_generator_is_not_predictable(self):
+        """Without an injected generator, the shuffle uses the operating system's source.
+
+        A seeded Mersenne Twister would let earlier quizzes predict where later answers sit.
+        """
+        gen, _, _ = _make_generator(None)
+        assert isinstance(gen._rng, random.SystemRandom)
+
     @pytest.mark.asyncio
     async def test_the_order_follows_the_seed(self):
         first = await _keyed_quiz(random.Random(42), num_questions=10)
