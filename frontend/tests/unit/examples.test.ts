@@ -94,7 +94,7 @@ describe('example questions', () => {
     );
   });
 
-  it('offers the US History starters that answered in every committed run (#340)', () => {
+  it('offers the US History starters chosen for #340', () => {
     expect(CHAT_EXAMPLES.us_history).toEqual([
       'Why was the Spanish-American War significant for U.S. foreign policy?',
       'Why did colonists protest with the Boston Tea Party?',

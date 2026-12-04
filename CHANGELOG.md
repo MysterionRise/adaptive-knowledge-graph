@@ -273,9 +273,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ones the tutor answers
   ([#340](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/340)).
   The old starters got hedged or empty answers. The new ones are rehearsal
-  cases of the golden set that got a cited answer in every committed
-  evaluation run. Both pages read them from `frontend/lib/examples.ts`, and
-  the Compare placeholder shows the subject's first example. The `/ask`
+  cases of the golden set whose expected section was retrieved in every
+  committed evaluation run, and which got a cited answer in every committed
+  run that generated answers. Both pages read them from
+  `frontend/lib/examples.ts`, and the Compare placeholder shows the subject's
+  first example. The `/ask`
   OpenAPI example and `scripts/demo_client_check.sh` ask the Boston Tea Party
   question, and the demo scripts no longer ask "What caused the American
   Revolution?". That question stays in the golden set as a tracked failure

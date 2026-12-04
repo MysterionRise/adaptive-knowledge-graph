@@ -64,7 +64,7 @@ test.describe('Comparison Page — Integration', () => {
 
     // Enter a question
     const input = page.locator('#question');
-    await input.fill('What caused the American Revolution?');
+    await input.fill('Why did colonists protest with the Boston Tea Party?');
 
     // Click Compare
     await page.getByRole('button', { name: /Compare Approaches/i }).click();

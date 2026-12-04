@@ -2,9 +2,10 @@
 The example question that the `/ask` OpenAPI examples and the demo check ask (#340).
 
 "What caused the American Revolution?" got hedged answers: retrieval misses its 1763-1774
-passages. Until that is fixed, the examples ask a rehearsal case of the golden set that got a
-cited answer in every committed run, and the original question stays in the golden set as a
-tracked failure.
+passages. Until that is fixed, the examples ask a rehearsal case of the golden set whose expected
+section was retrieved in every committed evaluation run, and which got a cited answer in every
+committed run that generated answers. The original question stays in the golden set as a tracked
+failure.
 """
 
 import json

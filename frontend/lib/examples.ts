@@ -1,8 +1,9 @@
 /**
  * Example questions per subject: the chat starters and the Compare examples.
  *
- * The US History questions are rehearsal cases of `data/evals/golden_qa.yaml` that got a cited
- * answer in every committed evaluation run (#340). The old first starter, on the causes of the
+ * The US History questions are rehearsal cases of `data/evals/golden_qa.yaml` whose expected
+ * section was retrieved in every committed evaluation run, and which got a cited answer in every
+ * committed run that generated answers (#340). The old first starter, on the causes of the
  * American Revolution, is not offered: retrieval misses its 1763-1774 passages today, and it stays
  * in the golden set as the tracked failure `us_history_revolution_causes`.
  */

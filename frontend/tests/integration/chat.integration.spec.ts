@@ -22,7 +22,7 @@ test.describe('Chat — Integration', () => {
     await page.goto('/chat');
 
     // Type a question and send
-    await page.getByPlaceholder('Ask a question...').fill('What caused the American Revolution?');
+    await page.getByPlaceholder('Ask a question...').fill('Why did colonists protest with the Boston Tea Party?');
     await page.getByRole('button', { name: /Send/i }).click();
 
     // "Thinking..." indicator should appear
@@ -57,7 +57,7 @@ test.describe('Chat — Integration', () => {
     await expect(page.getByText('KG Expansion')).toBeVisible();
 
     // Ask a question
-    await page.getByPlaceholder('Ask a question...').fill('What caused the American Revolution?');
+    await page.getByPlaceholder('Ask a question...').fill('Why did colonists protest with the Boston Tea Party?');
     await page.getByRole('button', { name: /Send/i }).click();
 
     // Wait for the full response to complete (Show Sources appears post-stream)
