@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import { describeError, isAbortError } from '@/lib/api-errors';
+import { examplesFor } from '@/lib/examples';
 import type { QuestionResponse } from '@/lib/types';
 import { Loader2, Network, Sparkles } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
@@ -18,29 +19,6 @@ type AnswerState =
   | { status: 'error'; message: string };
 
 const VARIANTS: Variant[] = ['kg', 'plain'];
-
-const SUBJECT_EXAMPLES: Record<string, string[]> = {
-  us_history: [
-    'What caused the American Revolution?',
-    'Explain the significance of the Constitution',
-    'How did the Civil War affect society?',
-  ],
-  economics: [
-    'How do supply and demand determine prices?',
-    'What is the role of the Federal Reserve?',
-    'Explain the causes of inflation',
-  ],
-  biology: [
-    'What is the process of photosynthesis?',
-    'How does DNA replication work?',
-    'Explain natural selection and evolution',
-  ],
-  world_history: [
-    'What caused the fall of the Roman Empire?',
-    'Explain the impact of the Renaissance',
-    'How did colonialism shape the modern world?',
-  ],
-};
 
 export default function ComparisonPage() {
   const currentSubject = useAppStore((state) => state.currentSubject);
@@ -105,7 +83,7 @@ function ComparisonWorkspace({ subject }: { subject: string }) {
   const isLoading = VARIANTS.some((variant) => answers[variant]?.status === 'loading');
   const hasResults = VARIANTS.some((variant) => answers[variant] !== undefined);
   const hasAnswer = VARIANTS.some((variant) => answers[variant]?.status === 'success');
-  const exampleQuestions = SUBJECT_EXAMPLES[subject] || SUBJECT_EXAMPLES.us_history;
+  const exampleQuestions = examplesFor('comparison', subject);
 
   return (
     <>
@@ -124,7 +102,7 @@ function ComparisonWorkspace({ subject }: { subject: string }) {
               type="text"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
-              placeholder="e.g., What caused the American Revolution?"
+              placeholder={`e.g., ${exampleQuestions[0]}`}
               maxLength={500}
               className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
               disabled={isLoading}

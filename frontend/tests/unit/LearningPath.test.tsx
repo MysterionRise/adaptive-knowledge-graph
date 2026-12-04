@@ -149,6 +149,37 @@ describe('LearningPath Component', () => {
       expect(screen.getByText('2 steps before the target')).toBeInTheDocument();
     });
 
+    it('lists a concept reached over several paths once, at its longest distance', async () => {
+      // The per-path rows the backend returned before #351: Good and Price once per path length
+      mockGetLearningPath.mockResolvedValueOnce({
+        target_concept: 'Monetary Policy',
+        prerequisites: [
+          { id: 'good', name: 'Good', importance: 0.6, depth: 3 },
+          { id: 'price', name: 'Price', importance: 0.9, depth: 2 },
+          { id: 'good', name: 'Good', importance: 0.6, depth: 2 },
+          { id: 'price', name: 'Price', importance: 0.9, depth: 1 },
+          { id: 'inflation', name: 'Inflation', importance: 0.8, depth: 1 },
+          { id: 'good', name: 'Good', importance: 0.6, depth: 1 },
+        ],
+        total_concepts: 7,
+      });
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+      try {
+        render(<LearningPath conceptName="Monetary Policy" />);
+        await screen.findByText('Inflation');
+
+        expect(stepNames()).toEqual(['Good', 'Price', 'Inflation', 'Monetary Policy']);
+        expect(screen.getAllByText('3 steps before the target')).toHaveLength(1);
+        expect(screen.getAllByText('2 steps before the target')).toHaveLength(1);
+        expect(screen.getAllByText('Direct prerequisite')).toHaveLength(1);
+        // React reports duplicate keys through console.error
+        expect(consoleError).not.toHaveBeenCalled();
+      } finally {
+        consoleError.mockRestore();
+      }
+    });
+
     it('requests the path of the concept for the current subject', async () => {
       useAppStore.setState({ currentSubject: 'economics' });
 

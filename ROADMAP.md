@@ -122,11 +122,12 @@ Waves W3 and W4, tracked in
 - torch 2.13 and the CUDA 13 GPU image, gated on embedding parity
   ([#207](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/207)),
   merged right before the re-seed.
-- Five advisory allowlist entries remain: two for torch in `osv-scanner.toml`
-  and three for dev-only frontend tooling in `frontend/osv-scanner.toml`. The
-  torch pair expires on 31 December 2026
+- Six advisory allowlist entries remain: two for torch in `osv-scanner.toml`
+  and four for dev-only frontend tooling in `frontend/osv-scanner.toml` (two
+  advisories each for `glob` and `minimatch`). The torch pair expires on 31
+  December 2026
   ([#207](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/207)),
-  and deepmerge, glob and minimatch on 31 January 2027
+  and the four frontend entries on 31 January 2027
   ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)).
   An entry is removed when its fix lands and is not extended without
   re-checking the advisory.

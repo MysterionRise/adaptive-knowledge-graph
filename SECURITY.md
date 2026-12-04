@@ -104,15 +104,17 @@ If anyone other than you can reach the API, run it in production mode:
   source of truth for exactly which advisories are accepted. Every entry
   expires within 90 days and names its issue; a weekly dependency audit flags
   entries 30 days before they expire, and pull requests fail on any advisory
-  they add. Each upgrade has its own issue:
+  they add. For an advisory in a transitive dependency that the weekly
+  version updates will not bump, see
+  [Fixing an advisory in a transitive dependency](CONTRIBUTING.md#fixing-an-advisory-in-a-transitive-dependency).
+  Each upgrade has its own issue:
   - `torch` 2.10, for two local-only advisories in features this project does
     not use (`torch.jit.script` and loading `.pt2` archives). The fixed
     releases switch the Linux wheels to CUDA 13, which is deferred to
     [#79](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/79).
-  - `deepmerge` 4.3.1, `glob` 10 and 13 and `minimatch` 3, 9 and 10, dev-only
-    dependencies of the frontend lint and test tooling (ESLint, jest,
-    tailwindcss) that are not in the production bundle. `deepmerge` has no
-    fixed release; `glob` and `minimatch` are fixed only in new majors the
+  - `glob` 10 and 13 and `minimatch` 3, 9 and 10, dev-only dependencies of the
+    frontend lint and test tooling (ESLint, jest, tailwindcss) that are not in
+    the production bundle. Their advisories are fixed only in new majors the
     tooling has not adopted
     ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)).
 - **`NEXT_PUBLIC_API_KEY` is public.** Next.js compiles every `NEXT_PUBLIC_*`

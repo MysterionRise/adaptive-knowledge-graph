@@ -7,9 +7,14 @@ Tests cover:
 - System/user prompt construction with difficulty targeting
 - Full quiz generation flow with mocked LLM and retriever
 - Edge cases: no content, LLM failure, invalid JSON
+- The topic in the prompt and the topic floor on the retrieved chunks (#347)
+- The option shuffle and where the correct answer lands (#348)
+- The prompt rule against references to an unseen text or to option letters (#349)
 """
 
 import json
+import random
+from collections import Counter
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -17,8 +22,8 @@ import pytest
 from backend.app.core.exceptions import ContentNotFoundError, QuizGenerationError
 
 
-def _make_generator():
-    """Create a QuizGenerator with mocked dependencies."""
+def _make_generator(rng=None):
+    """Create a QuizGenerator with mocked dependencies (and an optional seeded rng)."""
     with (
         patch("backend.app.student.quiz_generator.get_llm_client") as mock_llm,
         patch("backend.app.student.quiz_generator.get_retriever") as mock_retriever,
@@ -31,7 +36,7 @@ def _make_generator():
         mock_retriever_instance = MagicMock()
         mock_retriever.return_value = mock_retriever_instance
 
-        gen = QuizGenerator(subject_id="us_history")
+        gen = QuizGenerator(subject_id="us_history", rng=rng)
         return gen, mock_llm_instance, mock_retriever_instance
 
 
@@ -165,14 +170,16 @@ class TestBuildPrompts:
 
     def test_user_prompt_with_target(self):
         gen = self._generator()
-        prompt = gen._build_user_prompt(3, "Sample context text", target_difficulty="medium")
+        prompt = gen._build_user_prompt(
+            3, "Sample context text", target_difficulty="medium", topic="Sample"
+        )
         assert "3 multiple-choice" in prompt
         assert "MEDIUM" in prompt
         assert "Sample context text" in prompt
 
     def test_user_prompt_without_target(self):
         gen = self._generator()
-        prompt = gen._build_user_prompt(5, "Sample context text")
+        prompt = gen._build_user_prompt(5, "Sample context text", topic="Sample")
         assert "5 multiple-choice" in prompt
         assert "varying difficulty" in prompt
 
@@ -314,7 +321,7 @@ class TestGenerateFromTopic:
     async def test_llm_returns_invalid_json(self):
         gen, mock_llm, mock_retriever = _make_generator()
         mock_retriever.retrieve.return_value = [
-            {"text": "Some text.", "id": "chunk_1"},
+            {"text": "Some text on the test topic.", "id": "chunk_1"},
         ]
         mock_llm.generate.return_value = "This is not JSON at all"
 
@@ -329,7 +336,7 @@ class TestGenerateFromTopic:
     async def test_markdown_wrapped_json(self):
         gen, mock_llm, mock_retriever = _make_generator()
         mock_retriever.retrieve.return_value = [
-            {"text": "Some text.", "id": "chunk_1"},
+            {"text": "Some text on the test topic.", "id": "chunk_1"},
         ]
         llm_response = '```json\n{"questions": [{"text": "Q?", "options": [{"id": "a", "text": "A"}, {"id": "b", "text": "B"}, {"id": "c", "text": "C"}, {"id": "d", "text": "D"}], "correct_option_id": "a", "explanation": "Because.", "difficulty": "medium"}]}\n```'
         mock_llm.generate.return_value = llm_response
@@ -341,7 +348,7 @@ class TestGenerateFromTopic:
     async def test_target_difficulty_easy(self):
         gen, mock_llm, mock_retriever = _make_generator()
         mock_retriever.retrieve.return_value = [
-            {"text": "Context.", "id": "chunk_1"},
+            {"text": "Context for the test.", "id": "chunk_1"},
         ]
         llm_response = json.dumps(
             {
@@ -375,7 +382,7 @@ class TestGenerateFromTopic:
     async def test_multiple_questions_average_difficulty(self):
         gen, mock_llm, mock_retriever = _make_generator()
         mock_retriever.retrieve.return_value = [
-            {"text": "Context text.", "id": "chunk_1"},
+            {"text": "Context text for the test.", "id": "chunk_1"},
         ]
         llm_response = json.dumps(
             {
@@ -470,11 +477,30 @@ class TestInvalidLLMOutput:
                 id="difficulty-score-not-a-number",
             ),
             pytest.param(json.dumps({"questions": [_question(text=42)]}), id="text-not-a-string"),
+            pytest.param(
+                json.dumps(
+                    {
+                        "questions": [
+                            _question(
+                                options=[
+                                    {"id": "a", "text": "A"},
+                                    {"id": "a", "text": "B"},
+                                    {"id": "c", "text": "C"},
+                                    {"id": "d", "text": "D"},
+                                ]
+                            )
+                        ]
+                    }
+                ),
+                id="duplicate-option-ids",
+            ),
         ],
     )
     async def test_malformed_reply_raises_quiz_generation_error(self, llm_response):
         gen, mock_llm, mock_retriever = _make_generator()
-        mock_retriever.retrieve.return_value = [{"text": "Some text.", "id": "chunk_1"}]
+        mock_retriever.retrieve.return_value = [
+            {"text": "Some text on the test topic.", "id": "chunk_1"}
+        ]
         mock_llm.generate.return_value = llm_response
 
         with pytest.raises(QuizGenerationError):
@@ -483,7 +509,9 @@ class TestInvalidLLMOutput:
     @pytest.mark.asyncio
     async def test_error_names_the_malformed_question(self):
         gen, mock_llm, mock_retriever = _make_generator()
-        mock_retriever.retrieve.return_value = [{"text": "Some text.", "id": "chunk_1"}]
+        mock_retriever.retrieve.return_value = [
+            {"text": "Some text on the test topic.", "id": "chunk_1"}
+        ]
         mock_llm.generate.return_value = json.dumps(
             {"questions": [_question(), _question(explanation=None)]}
         )
@@ -496,7 +524,9 @@ class TestInvalidLLMOutput:
         from backend.app.core.exceptions import LLMConnectionError
 
         gen, mock_llm, mock_retriever = _make_generator()
-        mock_retriever.retrieve.return_value = [{"text": "Some text.", "id": "chunk_1"}]
+        mock_retriever.retrieve.return_value = [
+            {"text": "Some text on the test topic.", "id": "chunk_1"}
+        ]
         mock_llm.generate.side_effect = LLMConnectionError("Ollama down")
 
         with pytest.raises(LLMConnectionError):
@@ -505,7 +535,9 @@ class TestInvalidLLMOutput:
     @pytest.mark.asyncio
     async def test_difficulty_score_is_clamped(self):
         gen, mock_llm, mock_retriever = _make_generator()
-        mock_retriever.retrieve.return_value = [{"text": "Some text.", "id": "chunk_1"}]
+        mock_retriever.retrieve.return_value = [
+            {"text": "Some text on the test topic.", "id": "chunk_1"}
+        ]
         mock_llm.generate.return_value = json.dumps(
             {"questions": [_question(difficulty_score=1.7), _question(difficulty_score=-0.4)]}
         )
@@ -562,3 +594,394 @@ class TestGetQuizGenerator:
 
         with pytest.raises(KeyError):
             get_quiz_generator("no_such_subject")
+
+
+# ---------------------------------------------------------------------------
+# #347: the topic in the prompt, and a floor on the chunks a quiz is built from
+# ---------------------------------------------------------------------------
+
+# Chunks that hybrid retrieval returned for unrelated topics in the QA pass (#347).
+HIROSHIMA = {
+    "id": "chunk_hiroshima",
+    "text": "On August 6, 1945, the B-29 Enola Gay dropped an atomic bomb on Hiroshima.",
+    "section": "The Atomic Bomb",
+    "module_title": "Victory in the Pacific",
+}
+RECONSTRUCTION = {
+    "id": "chunk_reconstruction",
+    "text": "Freedpeople told a congressional committee about the violence they faced.",
+    "section": "Radical Reconstruction",
+    "module_title": "The Collapse of Reconstruction",
+}
+AMERICAN_REVOLUTION = {
+    "id": "chunk_revolution",
+    "text": "The American Revolution began at Lexington and Concord in April 1775.",
+    "section": "The Road to Independence",
+    "module_title": "The Outbreak of the Revolution",
+}
+INDIFFERENCE_CURVES = {
+    "id": "chunk_indifference",
+    "text": "An indifference curve shows the combinations of two goods that give a consumer "
+    "the same utility.",
+    "section": "Indifference Curves",
+    "module_title": "Indifference Curves",
+}
+
+
+def _reply(*questions) -> str:
+    """An LLM reply holding the given questions (one valid question by default)."""
+    return json.dumps({"questions": list(questions) or [_question()]})
+
+
+def _floor_generator(chunks, rng=None):
+    gen, mock_llm, mock_retriever = _make_generator(rng)
+    mock_retriever.retrieve.return_value = chunks
+    mock_llm.generate.return_value = _reply()
+    return gen, mock_llm, mock_retriever
+
+
+@pytest.mark.unit
+class TestTopicTerms:
+    """The words of a topic that a chunk must contain."""
+
+    @pytest.mark.parametrize(
+        ("topic", "terms"),
+        [
+            ("The Causes of the American Revolution", ["cause", "american", "revolution"]),
+            ("Labor Markets", ["labor", "market"]),
+            ("Lincoln’s Presidency", ["lincoln", "presidency"]),
+            ("How tariffs affect trade", ["tariff", "affect", "trade"]),
+            ("ＷＯＲＬＤ War II", ["world", "war", "ii"]),  # full-width letters, NFKC
+            ("Supply and Demand and supply", ["supply", "demand"]),
+            ("The", []),
+            ("of and the", []),
+        ],
+    )
+    def test_topic_terms(self, topic, terms):
+        from backend.app.student.quiz_generator import topic_terms
+
+        assert topic_terms(topic) == terms
+
+    @pytest.mark.parametrize(
+        ("topic", "words_in_chunk", "passes"),
+        [
+            # Up to three terms, 0.75 needs all of them
+            ("Hundred Years War", "years of war", False),
+            ("Hundred Years War", "the hundred years war", True),
+            ("Laffer Curve", "a curve", False),
+            # Four terms: one may be missing; five terms: one; eight terms: two
+            ("Gross Domestic Product Growth", "gross domestic product", True),
+            ("Gross Domestic Product Growth", "gross product", False),
+            ("Causes of the Great Depression and the New Deal", "great depression new deal", True),
+            ("one two three four five six seven eight", "one two three four five six", True),
+            ("one two three four five six seven eight", "one two three four five", False),
+        ],
+    )
+    def test_terms_needed_at_the_default_coverage(self, topic, words_in_chunk, passes):
+        from backend.app.student.quiz_generator import is_about_topic, topic_terms
+
+        chunk = {"text": words_in_chunk}
+        coverage = 0.75
+        assert is_about_topic(chunk, topic_terms(topic), coverage) is passes
+
+
+@pytest.mark.unit
+class TestRelevanceFloor:
+    """Only chunks about the topic become quiz bases; none left is ContentNotFoundError (#347)."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("topic", ["banana", "qwzx plorf vrmm", "The", "of and"])
+    async def test_unrelated_chunks_raise_content_not_found(self, topic):
+        gen, mock_llm, _ = _floor_generator([HIROSHIMA, RECONSTRUCTION])
+
+        with pytest.raises(ContentNotFoundError, match="No content found"):
+            await gen.generate_from_topic(topic)
+        mock_llm.generate.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_the_highest_ranked_chunk_on_the_topic_is_the_base(self):
+        gen, mock_llm, _ = _floor_generator([HIROSHIMA, RECONSTRUCTION, AMERICAN_REVOLUTION])
+
+        quiz = await gen.generate_from_topic("The American Revolution", num_questions=1)
+
+        prompt = mock_llm.generate.await_args.kwargs["prompt"]
+        assert AMERICAN_REVOLUTION["text"] in prompt
+        assert HIROSHIMA["text"] not in prompt
+        assert RECONSTRUCTION["text"] not in prompt
+        assert quiz.questions[0].source_chunk_id == "chunk_revolution"
+
+    @pytest.mark.asyncio
+    async def test_candidates_are_retrieved_for_the_floor(self):
+        from backend.app.student.quiz_generator import QUIZ_CANDIDATE_CHUNKS
+
+        gen, _, mock_retriever = _floor_generator([AMERICAN_REVOLUTION])
+
+        await gen.generate_from_topic("The American Revolution")
+
+        mock_retriever.retrieve.assert_called_once_with(
+            query="The American Revolution", top_k=QUIZ_CANDIDATE_CHUNKS
+        )
+        assert QUIZ_CANDIDATE_CHUNKS == 10
+
+    @pytest.mark.asyncio
+    async def test_a_shared_word_is_not_enough(self, monkeypatch):
+        """The QA pass got indifference curves for "Laffer Curve"; one word of two is not enough."""
+        from backend.app.core.settings import settings
+
+        gen, mock_llm, _ = _floor_generator([INDIFFERENCE_CURVES])
+
+        with pytest.raises(ContentNotFoundError):
+            await gen.generate_from_topic("Laffer Curve")
+        mock_llm.generate.assert_not_awaited()
+
+        # Control: the coverage setting is what rejects it
+        monkeypatch.setattr(settings, "quiz_topic_min_term_coverage", 0.5)
+        quiz = await gen.generate_from_topic("Laffer Curve")
+        assert quiz.questions[0].source_chunk_id == "chunk_indifference"
+
+    @pytest.mark.asyncio
+    async def test_full_coverage_needs_every_word(self, monkeypatch):
+        from backend.app.core.settings import settings
+
+        chunk = {"id": "chunk_1", "text": "The Great Depression ended with the New Deal."}
+        topic = "Causes of the Great Depression and the New Deal"
+        gen, _, _ = _floor_generator([chunk])
+
+        quiz = await gen.generate_from_topic(topic)
+        assert quiz.questions[0].source_chunk_id == "chunk_1"
+
+        monkeypatch.setattr(settings, "quiz_topic_min_term_coverage", 1.0)
+        with pytest.raises(ContentNotFoundError):
+            await gen.generate_from_topic(topic)
+
+    @pytest.mark.asyncio
+    async def test_plurals_and_case_are_folded(self):
+        chunk = {"id": "chunk_1", "text": "In the LABOR MARKET, wages are the price of labor."}
+        gen, _, _ = _floor_generator([chunk])
+
+        quiz = await gen.generate_from_topic("Labor Markets")
+
+        assert quiz.questions[0].source_chunk_id == "chunk_1"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("field", ["section", "module_title"])
+    async def test_a_word_in_the_headings_counts(self, field):
+        chunk = {"id": "chunk_1", "text": "Prices rose by 10% that year.", field: "Inflation"}
+        gen, _, _ = _floor_generator([chunk])
+
+        quiz = await gen.generate_from_topic("Inflation")
+
+        assert quiz.questions[0].source_chunk_id == "chunk_1"
+
+    @pytest.mark.asyncio
+    async def test_key_terms_do_not_count(self):
+        """Key terms are listed for the whole module, so they do not make a chunk on-topic."""
+        chunk = {"id": "chunk_1", "text": "Prices rose by 10% that year.", "key_terms": ["banana"]}
+        gen, _, _ = _floor_generator([chunk])
+
+        with pytest.raises(ContentNotFoundError):
+            await gen.generate_from_topic("banana")
+
+
+@pytest.mark.unit
+class TestTopicInPrompt:
+    """The prompt names the topic and asks for questions about it (#347)."""
+
+    @pytest.mark.parametrize("target", [None, "easy", "medium", "hard"])
+    def test_user_prompt_names_the_topic(self, target):
+        gen, _, _ = _make_generator()
+
+        prompt = gen._build_user_prompt(
+            3, "Passage text.", target_difficulty=target, topic="The American Revolution"
+        )
+
+        assert "TOPIC: The American Revolution" in prompt
+        assert "Every question must be about The American Revolution." in prompt
+        assert "Passage text." in prompt
+
+    @pytest.mark.parametrize("target", [None, "easy", "medium", "hard"])
+    def test_system_prompt_asks_for_the_requested_topic(self, target):
+        gen, _, _ = _make_generator()
+
+        prompt = gen._build_system_prompt(target)
+
+        assert "questions about the requested topic" in prompt
+        assert "Leave out anything in the source passage that is not about the topic." in prompt
+
+    @pytest.mark.asyncio
+    async def test_the_llm_gets_the_topic(self):
+        gen, mock_llm, _ = _floor_generator([AMERICAN_REVOLUTION])
+
+        await gen.generate_from_topic("The American Revolution", target_difficulty="hard")
+
+        assert "TOPIC: The American Revolution" in mock_llm.generate.await_args.kwargs["prompt"]
+
+
+@pytest.mark.unit
+class TestNoReferencesToTheText:
+    """The prompt forbids references to the unseen passage and to option letters (#349)."""
+
+    FORBIDDEN_PHRASES = (
+        '"the text"',
+        '"the passage"',
+        '"the excerpt"',
+        '"the author"',
+        '"the chapter"',
+        '"according to the text"',
+        '"according to the context"',
+    )
+
+    @staticmethod
+    def _rule(prompt: str, start: str) -> str:
+        """The prompt line that starts with ``start``."""
+        lines = [line for line in prompt.splitlines() if line.startswith(start)]
+        assert len(lines) == 1, start
+        return lines[0]
+
+    @pytest.mark.parametrize("target", [None, "easy", "medium", "hard"])
+    def test_system_prompt_pins_the_rule(self, target):
+        gen, _, _ = _make_generator()
+
+        prompt = gen._build_system_prompt(target)
+
+        assert "The student never sees the source passage" in prompt
+        never_write = self._rule(prompt, "- Never write ")
+        for phrase in self.FORBIDDEN_PHRASES:
+            assert phrase in never_write, phrase
+        letters = self._rule(prompt, "- Never refer to an option by a letter or a position")
+        assert "restate the answer itself" in letters
+        assert "the person described" in self._rule(prompt, "- Name the people, events")
+
+    @pytest.mark.parametrize("target", [None, "easy", "medium", "hard"])
+    def test_prompts_do_not_invite_references_to_the_text(self, target):
+        gen, _, _ = _make_generator()
+
+        system_prompt = gen._build_system_prompt(target)
+        user_prompt = gen._build_user_prompt(3, "Passage.", target, topic="Inflation")
+
+        for invitation in (
+            "based ONLY on the provided text",
+            "based on the text",
+            "based on this text",
+            "why B is correct",
+            '"correct_option_id": "b"',
+            "Option A",
+        ):
+            assert invitation not in system_prompt, invitation
+            assert invitation not in user_prompt, invitation
+        assert "SOURCE PASSAGE (for you only; the student never sees it):" in user_prompt
+        assert "make sense without the source passage" in user_prompt
+
+    @pytest.mark.parametrize("target", [None, "easy", "medium", "hard"])
+    def test_the_prompts_say_the_text_only_to_forbid_it(self, target):
+        """The band lines and the rest of the prompts call it "the source passage"."""
+        gen, _, _ = _make_generator()
+
+        system_prompt = gen._build_system_prompt(target)
+        user_prompt = gen._build_user_prompt(3, "Passage.", target, topic="Inflation")
+
+        def citing(prompt: str) -> list[str]:
+            return [
+                line
+                for line in prompt.splitlines()
+                if "the text" in line.casefold() or "the passage" in line.casefold()
+            ]
+
+        assert citing(system_prompt) == [self._rule(system_prompt, "- Never write ")]
+        assert citing(user_prompt) == []
+
+    @pytest.mark.parametrize("target", [None, "easy", "medium", "hard"])
+    def test_system_prompt_forbids_options_that_depend_on_their_position(self, target):
+        """The shuffle (#348) would move "All of the above" to the top, so it is forbidden."""
+        gen, _, _ = _make_generator()
+
+        rule = self._rule(gen._build_system_prompt(target), "- Every option must stand on its own")
+
+        assert "shown in random order" in rule
+        for phrase in ('"All of the above"', '"None of the above"', '"Both A and C"'):
+            assert phrase in rule, phrase
+
+
+# ---------------------------------------------------------------------------
+# #348: the options are shuffled and the key moves with the correct text
+# ---------------------------------------------------------------------------
+
+CORRECT_TEXT = "The correct answer"
+
+
+def _keyed_question(key: str = "b", number: int = 1):
+    """A question whose LLM key is ``key``; option texts name their original id."""
+    options = [
+        {"id": option_id, "text": CORRECT_TEXT if option_id == key else f"Distractor {option_id}"}
+        for option_id in "abcd"
+    ]
+    return _question(text=f"Question {number}?", options=options, correct_option_id=key)
+
+
+async def _keyed_quiz(rng: random.Random, num_questions: int, key: str = "b"):
+    gen, mock_llm, _ = _floor_generator([AMERICAN_REVOLUTION], rng=rng)
+    mock_llm.generate.return_value = _reply(
+        *(_keyed_question(key, n) for n in range(1, num_questions + 1))
+    )
+    return await gen.generate_from_topic("The American Revolution", num_questions=num_questions)
+
+
+@pytest.mark.unit
+class TestShuffle:
+    """Options are shuffled server-side; the correct text keeps its key (#348)."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("key", ["a", "b", "c", "d"])
+    async def test_the_key_moves_with_the_correct_text(self, key):
+        quiz = await _keyed_quiz(random.Random(7), num_questions=20, key=key)
+
+        for question in quiz.questions:
+            texts = {option.id: option.text for option in question.options}
+            assert texts[question.correct_option_id] == CORRECT_TEXT
+            assert [option.id for option in question.options] == ["a", "b", "c", "d"]
+            assert sorted(texts.values()) == sorted(
+                [CORRECT_TEXT] + [f"Distractor {i}" for i in "abcd" if i != key]
+            )
+        # The options did move: the key is not on the LLM's letter every time
+        assert {question.correct_option_id for question in quiz.questions} != {key}
+
+    def test_the_default_generator_is_not_predictable(self):
+        """Without an injected generator, the shuffle uses the operating system's source.
+
+        A seeded Mersenne Twister would let earlier quizzes predict where later answers sit.
+        """
+        gen, _, _ = _make_generator(None)
+        assert isinstance(gen._rng, random.SystemRandom)
+
+    @pytest.mark.asyncio
+    async def test_the_order_follows_the_seed(self):
+        first = await _keyed_quiz(random.Random(42), num_questions=10)
+        second = await _keyed_quiz(random.Random(42), num_questions=10)
+        other_seed = await _keyed_quiz(random.Random(43), num_questions=10)
+
+        def layout(quiz):
+            return [
+                ([option.text for option in q.options], q.correct_option_id) for q in quiz.questions
+            ]
+
+        assert layout(first) == layout(second)
+        assert layout(first) != layout(other_seed)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("seed", [0, 1, 2])
+    async def test_each_position_is_correct_about_a_quarter_of_the_time(self, seed):
+        """#348's criterion: over at least 100 questions, each position is correct 20-30%.
+
+        The LLM puts the key on "b" every time, as the old prompt example did; 100 quizzes
+        of 10 questions give 1000 questions.
+        """
+        rng = random.Random(seed)
+        keys: Counter[str] = Counter()
+        for _ in range(100):
+            quiz = await _keyed_quiz(rng, num_questions=10, key="b")
+            keys.update(question.correct_option_id for question in quiz.questions)
+
+        total = sum(keys.values())
+        assert total == 1000
+        for position in "abcd":
+            assert 0.20 <= keys[position] / total <= 0.30, (position, keys)

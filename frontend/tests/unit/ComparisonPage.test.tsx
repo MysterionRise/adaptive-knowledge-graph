@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import ComparisonPage from '@/app/comparison/page';
 import { apiClient } from '@/lib/api-client';
 import { ApiError } from '@/lib/api-errors';
+import { COMPARISON_EXAMPLES } from '@/lib/examples';
 import { useAppStore } from '@/lib/store';
 import type { QuestionResponse } from '@/lib/types';
 
@@ -76,7 +77,21 @@ describe('ComparisonPage', () => {
       expect(
         screen.getByRole('heading', { level: 1, name: 'KG-RAG vs Regular RAG Comparison' })
       ).toBeInTheDocument();
-      expect(questionInput()).toHaveAttribute('placeholder', 'e.g., What caused the American Revolution?');
+      expect(questionInput()).toHaveAttribute(
+        'placeholder',
+        'e.g., Why did colonists protest with the Boston Tea Party?'
+      );
+    });
+
+    it("shows the current subject's first example as the placeholder", () => {
+      useAppStore.setState({ currentSubject: 'economics' });
+
+      render(<ComparisonPage />);
+
+      expect(questionInput()).toHaveAttribute(
+        'placeholder',
+        'e.g., How do supply and demand determine prices?'
+      );
     });
 
     it('enables Compare only when a question is entered', () => {
@@ -98,13 +113,39 @@ describe('ComparisonPage', () => {
       expect(questionInput()).toHaveValue('Explain the causes of inflation');
     });
 
-    it('falls back to the US History examples for other subjects', () => {
-      useAppStore.setState({ currentSubject: 'chemistry' });
-
+    it('offers the US History examples that the tutor answers (#340)', () => {
       render(<ComparisonPage />);
 
-      expect(screen.getByRole('button', { name: 'What caused the American Revolution?' })).toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Why did colonists protest with the Boston Tea Party?' })
+      );
+      expect(questionInput()).toHaveValue('Why did colonists protest with the Boston Tea Party?');
+      for (const question of COMPARISON_EXAMPLES.us_history) {
+        expect(screen.getByRole('button', { name: question })).toBeInTheDocument();
+      }
+      // Left out: its KG expansion is empty, so both answers would be the same
+      expect(
+        screen.queryByRole('button', {
+          name: 'What was the Harlem Renaissance and why was it important?',
+        })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'What caused the American Revolution?' })
+      ).not.toBeInTheDocument();
     });
+
+    it.each(['chemistry', 'constructor'])(
+      'falls back to the US History examples for the subject %s',
+      (subject) => {
+        useAppStore.setState({ currentSubject: subject });
+
+        render(<ComparisonPage />);
+
+        expect(
+          screen.getByRole('button', { name: 'Why did colonists protest with the Boston Tea Party?' })
+        ).toBeInTheDocument();
+      }
+    );
   });
 
   describe('comparing', () => {
