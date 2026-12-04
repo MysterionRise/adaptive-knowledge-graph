@@ -11,7 +11,8 @@ Sources checked on 9 November 2026 against abstracts, publisher records and
 search snippets (full texts were not reachable); numbers that rest on secondary
 summaries say so. File references with line numbers are to `main` at commit
 `7b3589c`, before the policy interface (#306) moved the band rule out of
-`backend/app/student/models.py`.
+`backend/app/student/models.py`. The learning-path row is the exception: it
+points at the query as the fix for #351 left it.
 
 ## Summary
 

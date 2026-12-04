@@ -54,7 +54,7 @@ playbook.
   the first valid evaluation run on golden set v2 reported in the README,
   containers that report their version, and the tribunal, E2E, link-check and
   shellcheck jobs promoted to required checks.
-- **v0.4.0, evidence and graph quality (November 2026,
+- **v0.4.0, evidence and graph quality (December 2026,
   [#164](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/164)):**
   golden set v3 with strata, a rehearsal/final split and a frozen protocol
   ([#206](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/206));
@@ -89,8 +89,99 @@ playbook.
   ([#306](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/306));
   the minimum Python raised to 3.11.5 for the fixed `soupsieve` releases
   ([#326](https://github.com/MysterionRise/adaptive-knowledge-graph/pull/326));
+  `neo4j-graphrag` 1.24, whose schema helpers Cypher QA uses
+  ([#252](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/252));
+  from the QA pass of 16 November, a chat that no longer scrolls the window
+  to a blank page
+  ([#341](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/341)),
+  US History chat starters that the tutor answers, a stopgap for
+  [#340](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/340)
+  ([#419](https://github.com/MysterionRise/adaptive-knowledge-graph/pull/419)),
+  learning paths that list each concept once
+  ([#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351)),
+  no variable values or API key in error tracebacks (part C049 of
+  [#370](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/370))
+  and quizzes tied to their topic, with shuffled options and no references
+  to "the text"
+  ([#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347),
+  [#348](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/348),
+  [#349](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/349));
   and the first final-split run under the protocol, reported in the README.
-  <!-- FILL (confirm after the release session, then delete this comment: the final-split run exists and the README table reports it; "November 2026" above is the month of the tag; and anything else that merged before the tag and belongs in this entry is named, for example #252) -->
+  <!-- FILL (confirm after the release session, then delete this comment: the final-split run exists and the README table reports it; "December 2026" above is the month of the tag; and anything else that merged before the tag and belongs in this entry is named, for example a fix from the v0.4.1 entry below (#355, #358, #359, #361), which then moves to that entry's "Already in v0.4.0" sentence) -->
+
+## Now: v0.4.1, QA follow-ups (December 2026)
+
+Fixes from the QA pass of 16 November 2026, in the
+[v0.4.1 milestone](https://github.com/MysterionRise/adaptive-knowledge-graph/milestone/6).
+A fix that merges before the v0.4.0 tag ships in v0.4.0. Already in v0.4.0:
+[#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351),
+part C049 of
+[#370](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/370)
+and the code changes for
+[#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347),
+[#348](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/348)
+and
+[#349](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/349).
+The live criteria of those three (shares over real samples, the American
+Revolution quiz preset) are still to be measured, so the issues stay open.
+
+- Chat and Compare: the conversation kept across navigation, Back and reload
+  ([#355](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/355)),
+  follow-up questions answered with the conversation or marked as standalone
+  ([#356](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/356)),
+  honest expectations on Compare
+  ([#357](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/357)),
+  both sides' sources with a shared and only-this-side diff
+  ([#358](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/358))
+  and navigation that works on phones and tablets
+  ([#359](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/359)).
+- The demo and its evidence: the model and date of the latest evaluation on
+  Demo Status
+  ([#360](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/360)),
+  a `demo_client_check.sh` that checks what the scripted answers say
+  ([#361](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/361)),
+  the hosted-model stack described truthfully in the demo material
+  ([#362](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/362)),
+  remote-mode reports that can pass the gate
+  ([#354](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/354))
+  and reports that no longer claim a temperature that is never sent
+  ([#369](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/369)).
+- Backend: Neo4j calls bounded by timeouts, so KG expansion fails fast
+  ([#352](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/352));
+  a bad LLM key or unknown model reported in readiness
+  ([#353](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/353));
+  answers, quizzes and deep dives no longer cut at `max_tokens`
+  ([#342](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/342));
+  no "Mastered" label after two answers or from an estimate that drifts
+  upward, and no other learner's history for a new visitor
+  ([#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350),
+  [#399](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/399));
+  fewer LLM calls per recommendations request
+  ([#396](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/396));
+  and parts C021, C047 and C050 of
+  [#370](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/370).
+- Frontend and tooling: rendering of model output
+  ([#375](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/375)),
+  per-subject examples and presets from the configuration
+  ([#377](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/377)),
+  learner-facing error messages
+  ([#378](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/378)),
+  accessibility
+  ([#380](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/380),
+  [#381](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/381)),
+  the graph view
+  ([#382](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/382),
+  [#383](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/383)),
+  responsive layout
+  ([#384](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/384)),
+  setup docs
+  ([#385](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/385)),
+  `make seed` and `make doctor`
+  ([#386](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/386)),
+  the frontend test suites
+  ([#387](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/387))
+  and the frontend image in the Docker Build workflow
+  ([#255](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/255)).
 
 ## Now: v0.5.0, meaning and lineage (December 2026)
 

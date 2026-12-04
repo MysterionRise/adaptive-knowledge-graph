@@ -19,6 +19,8 @@ split that runs only at a release gate, and each report generates the one
 comparative sentence a release may quote. Retrieval and the graph changed
 where the per-case results of the v0.3.0 run pointed
 ([#282](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/282)).
+Fixes from the QA pass of 16 November that merged before the tag ship in this
+release too.
 
 ### Evidence
 
@@ -113,7 +115,16 @@ From 0.3.0, with data seeded by that release:
   return identical bodies
   ([#306](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/306)).
   `/demo/provenance` lists `rag_kg_expansion_max_neighbours` under
-  `retrieval`.
+  `retrieval`. Learning paths, `/concepts/{c}/prerequisites` and
+  `/concepts/{c}/dependents` list each concept once; its `depth` or `level`
+  is its longest distance within the depth limit
+  ([#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351)).
+- **Quiz topics.** `/quiz/generate` and `/quiz/generate-adaptive` now build a
+  quiz only from a retrieved passage that holds enough of the topic's words
+  (`QUIZ_TOPIC_MIN_TERM_COVERAGE`, default 0.75), and answer 404 when none
+  does; 0.3.0 made a quiz from whatever passage ranked first. A topic without
+  a letter or a digit gets 422
+  ([#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347)).
 - **torch.**
   torch stays on 2.10 (`>=2.10.0,<2.11` in `pyproject.toml`), and the GPU
   image stays on CUDA 12.8. The two torch advisories allowlisted in
