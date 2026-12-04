@@ -556,15 +556,49 @@ def test_a_recorded_answer_about_what_the_book_does_not_claim_passes(
 
 
 @pytest.mark.parametrize(
-    ("case_id", "wording"),
+    ("report", "case_id", "arm", "wording"),
     [
-        ("source_conflict_new_deal_limits", "but does not provide further information"),
-        ("economics_income_inequality", "it does not provide specific information on how"),
-        ("economics_unemployment", "it does not provide a detailed explanation of these types"),
+        (
+            "2026-10-28-2a0076dbacdb.json",
+            "source_conflict_new_deal_limits",
+            "plain",
+            "but does not provide further information",
+        ),
+        (
+            "2026-10-28-2a0076dbacdb.json",
+            "economics_income_inequality",
+            "plain",
+            "it does not provide specific information on how",
+        ),
+        (
+            "2026-10-28-2a0076dbacdb.json",
+            "economics_unemployment",
+            "plain",
+            "it does not provide a detailed explanation of these types",
+        ),
+        # Hedges that only "the provided context" used to catch
+        (
+            "2026-10-27-032eac551d4d.json",
+            "economics_unemployment",
+            "kg",
+            "Frictional unemployment: not explicitly defined in the provided context",
+        ),
+        (
+            "2026-10-28-9595662eb79a.json",
+            "economics_unemployment",
+            "plain",
+            "these are not explicitly defined in the provided context.",
+        ),
+        (
+            "2026-11-02-ba1c6355acaf.json",
+            "economics_unemployment",
+            "plain",
+            "these are not explicitly defined in the provided context. However",
+        ),
     ],
 )
-def test_a_recorded_hedge_that_the_heuristic_misses_fails(script, case_id, wording):
-    response = _recorded("2026-10-28-2a0076dbacdb.json", case_id, "plain")
+def test_a_recorded_hedge_that_the_heuristic_misses_fails(script, report, case_id, arm, wording):
+    response = _recorded(report, case_id, arm)
     assert wording in response["answer"]
     assert not _looks_like_refusal(response["answer"])
 
