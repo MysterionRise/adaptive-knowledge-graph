@@ -83,12 +83,19 @@ test.describe('Comparison Page — Integration', () => {
     await expect(kgPanel.getByText('Answer:')).toBeVisible({ timeout: 10_000 });
     await expect(ragPanel.getByText('Answer:')).toBeVisible({ timeout: 10_000 });
 
-    // Both panels should have "Retrieved Chunks" stats
-    await expect(kgPanel.getByText('Retrieved Chunks')).toBeVisible();
-    await expect(ragPanel.getByText('Retrieved Chunks')).toBeVisible();
+    // Both panels list their sources and show the stats of a finished comparison
+    for (const panel of [kgPanel, ragPanel]) {
+      await expect(panel.getByRole('list', { name: 'Sources' })).toBeVisible();
+      await expect(panel.getByText('Shared sources', { exact: true })).toBeVisible();
+      await expect(panel.getByText('Answer time', { exact: true })).toBeVisible();
+    }
+    await expect(page.getByRole('region', { name: 'Source overlap' })).toBeVisible();
 
-    // KG panel should show expanded concepts
-    const conceptChips = kgPanel.locator('.bg-green-100.text-green-800');
+    // KG panel should show expanded concepts. The box only appears when there are some; the
+    // chips are matched with `inline-block` because the "Only with KG" marks on sources share
+    // their colours.
+    await expect(kgPanel.getByRole('heading', { name: /^Concepts used \(\d+\):$/ })).toBeVisible();
+    const conceptChips = kgPanel.locator('.inline-block.bg-green-100.text-green-800');
     const chipCount = await conceptChips.count();
     expect(chipCount).toBeGreaterThan(0);
   });

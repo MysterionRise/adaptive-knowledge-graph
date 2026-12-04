@@ -153,10 +153,11 @@ class QuestionResponse(BaseModel):
                     ),
                     "sources": [
                         {
-                            "text": "They understood that Parliament had again asserted its "
-                            "right to impose taxes without representation, and they feared the "
-                            "Tea Act was designed to seduce them into conceding this important "
-                            "principle by ...",
+                            "id": "m50022_1",
+                            "text": "p Act or the 1767 Townshend Acts. Colonists who had joined "
+                            "in protest against those earlier acts renewed their efforts in 1773. "
+                            "They understood that Parliament had again asserted its right to "
+                            "impose t...",
                             "module_title": "Imperial Reforms and Colonial Protests, "
                             "1763-1774 - The Destruction of the Tea and the Coercive Acts",
                             "chapter": "Imperial Reforms and Colonial Protests, 1763-1774",
@@ -164,10 +165,11 @@ class QuestionResponse(BaseModel):
                             "score": 0.032,
                         },
                         {
-                            "text": "On December 16, just as the Dartmouth’s deadline "
-                            "approached, townspeople gathered at the Old South Meeting House "
-                            "determined to take action. From this gathering, a group of Sons of "
-                            "Liberty and their fo...",
+                            "id": "m50022_21",
+                            "text": "16, just as the Dartmouth’s deadline approached, townspeople "
+                            "gathered at the Old South Meeting House determined to take action. "
+                            "From this gathering, a group of Sons of Liberty and their followers "
+                            "appr...",
                             "module_title": "Imperial Reforms and Colonial Protests, "
                             "1763-1774 - The Destruction of the Tea and the Coercive Acts",
                             "chapter": "Imperial Reforms and Colonial Protests, 1763-1774",
@@ -318,12 +320,16 @@ def _terms(terms: list[dict]) -> list[ResolvedTerm] | None:
 def _format_sources(chunks: list[dict]) -> list[dict]:
     """Build the client-facing source list, truncating each chunk's text for display.
 
-    Each source names where it comes from: ``chapter`` (None outside chapters, and for
-    chunks indexed before ingest kept titles), ``section`` (the module's title) and
-    ``module_title`` (``"<chapter> - <section>"``).
+    The list keeps the chunks' order, which is the order the prompt numbers them in, so
+    ``[n]`` in an answer cites the n-th source. Each source carries the chunk's ``id`` (the
+    id the retrieval trace uses; None when the chunk has none) so that clients can match
+    the sources of two answers (#358), and names where it comes from: ``chapter`` (None
+    outside chapters, and for chunks indexed before ingest kept titles), ``section`` (the
+    module's title) and ``module_title`` (``"<chapter> - <section>"``).
     """
     return [
         {
+            "id": chunk.get("id"),
             "text": chunk["text"][:_SOURCE_PREVIEW_CHARS] + "..."
             if len(chunk["text"]) > _SOURCE_PREVIEW_CHARS
             else chunk["text"],
