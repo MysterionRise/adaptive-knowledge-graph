@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import ChatPage from '@/app/chat/page';
 import { apiClient, type StreamCallbacks } from '@/lib/api-client';
 import { ApiError } from '@/lib/api-errors';
+import { CHAT_EXAMPLES } from '@/lib/examples';
 import { useAppStore } from '@/lib/store';
 import type { KGExpansionStatus, Source } from '@/lib/types';
 
@@ -126,10 +127,16 @@ describe('ChatPage', () => {
     it('renders example questions', () => {
       render(<ChatPage />);
 
-      expect(screen.getByText('What caused the American Revolution?')).toBeInTheDocument();
-      expect(screen.getByText('Explain the significance of the Constitution')).toBeInTheDocument();
-      expect(screen.getByText('How did the Civil War affect American society?')).toBeInTheDocument();
-      expect(screen.getByText('What was the impact of Industrialization?')).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', {
+          name: 'Why was the Spanish-American War significant for U.S. foreign policy?',
+        })
+      ).toBeInTheDocument();
+      for (const question of CHAT_EXAMPLES.us_history) {
+        expect(screen.getByRole('button', { name: question })).toBeInTheDocument();
+      }
+      // The tracked failure of #340 is not offered
+      expect(screen.queryByText('What caused the American Revolution?')).not.toBeInTheDocument();
     });
 
     it('renders example questions of the current subject', () => {
@@ -311,16 +318,20 @@ describe('ChatPage', () => {
 
   describe('Example Questions', () => {
     it('sends example question when clicked', async () => {
-      mockStreamResponse({ answer: 'The American Revolution was caused by...' });
+      mockStreamResponse({ answer: 'Colonists protested the Tea Act of 1773...' });
 
       render(<ChatPage />);
 
-      await settle(() => fireEvent.click(screen.getByText('What caused the American Revolution?')));
+      await settle(() =>
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Why did colonists protest with the Boston Tea Party?' })
+        )
+      );
 
       await waitFor(() => {
         expect(mockStream).toHaveBeenCalledWith(
           {
-            question: 'What caused the American Revolution?',
+            question: 'Why did colonists protest with the Boston Tea Party?',
             use_kg_expansion: true,
             top_k: 5,
           },

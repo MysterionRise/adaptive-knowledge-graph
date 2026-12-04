@@ -263,12 +263,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through jest 30, tailwindcss 3 and `eslint-config-next` 16 and are not in the
   production bundle. No fixed release exists, so it is allowlisted until
   2027-01-31. The advisory job in CI failed on `main` because of it.
-- The chat no longer scrolls the window to a blank page after a long answer
-  ([#341](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/341)).
-  The visually hidden "Source" labels of the source chips made the page
-  taller than the viewport, and the auto-scroll moved the window along with
-  the message log. The log now contains those labels and scrolls itself, so
-  the header and the question box stay in place.
 - Quizzes are tied to their topic, their answer key is no longer guessable,
   and their questions no longer refer to a text the student never sees
   ([#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347),
@@ -291,6 +285,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     or position, in questions and explanations. The difficulty bands now say
     "the source passage" instead of "the text". Options such as "All of the
     above" are forbidden too, as the shuffle would move them.
+- The chat no longer scrolls the window to a blank page after a long answer
+  ([#341](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/341)).
+  The visually hidden "Source" labels of the source chips made the page
+  taller than the viewport, and the auto-scroll moved the window along with
+  the message log. The log now contains those labels and scrolls itself, so
+  the header and the question box stay in place.
+- The US History example questions in the chat and on the Compare page are
+  ones the tutor answers
+  ([#340](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/340)).
+  The old starters got hedged or empty answers. The new ones are rehearsal
+  cases of the golden set whose expected section was retrieved in every
+  committed evaluation run, and which got a cited answer in every committed
+  run that generated answers. Both pages read them from
+  `frontend/lib/examples.ts`, and the Compare placeholder shows the subject's
+  first example. The `/ask`
+  OpenAPI example and `scripts/demo_client_check.sh` ask the Boston Tea Party
+  question, and the demo scripts no longer ask "What caused the American
+  Revolution?". That question stays in the golden set as a tracked failure
+  until the retrieval fix.
 
 ## [0.3.0] - 2026-10-29
 

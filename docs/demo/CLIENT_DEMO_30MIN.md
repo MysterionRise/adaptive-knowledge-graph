@@ -96,11 +96,11 @@ Ask:
 What was the Stamp Act and how did it lead to colonial resistance?
 ```
 
-Then, if time allows, the broader question (it pulls in more tangential
-passages, which is a good moment to show the sources):
+Then, if time allows, a follow-up from the same chapter (a good moment to
+show the sources):
 
 ```text
-What caused the American Revolution?
+Why did colonists protest with the Boston Tea Party?
 ```
 
 Show:
