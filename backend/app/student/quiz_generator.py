@@ -280,7 +280,7 @@ class QuizGenerator:
         """Build system prompt based on difficulty targeting."""
         base_prompt = """You are an experienced educator who writes quiz questions that help students learn.
 Create multiple-choice questions about the requested topic, using only facts from the source passage.
-Leave out anything in the passage that is not about the topic.
+Leave out anything in the source passage that is not about the topic.
 
 The student never sees the source passage, and the options are shown without letters.
 Every question and every explanation must make sense on its own:
@@ -288,6 +288,7 @@ Every question and every explanation must make sense on its own:
 - Never refer to an option by a letter or a position ("A", "option B", "the first answer"); restate the answer itself.
 - Name the people, events, places and dates, instead of "the person described" or "this event".
 - Make every distractor plausible and about as long as the correct answer.
+- Every option must stand on its own, because the options are shown in random order: no "All of the above", "None of the above", "Both A and C" or other options that point to other options.
 
 For each question, estimate its difficulty:
 - "difficulty": one of "easy", "medium", or "hard"
@@ -319,14 +320,14 @@ Return the output as a valid JSON object with the following structure:
             difficulty_guidance = {
                 "easy": """
 IMPORTANT: Generate ONLY EASY questions with difficulty_score between 0.1 and 0.3. Easy questions should:
-- Test direct recall of facts stated in the text
+- Test direct recall of facts stated in the source passage
 - Have one clearly correct answer that is explicitly stated
 - Avoid requiring inference or connecting multiple concepts
 - Use simple, straightforward language""",
                 "medium": """
 IMPORTANT: Generate ONLY MEDIUM difficulty questions with difficulty_score between 0.35 and 0.6. Medium questions should:
 - Require understanding and application of concepts
-- May need connecting two related facts from the text
+- May need connecting two related facts from the source passage
 - Test comprehension, not just memorization
 - Have plausible distractors but a clear correct answer""",
                 "hard": """
@@ -355,7 +356,7 @@ SOURCE PASSAGE (for you only; the student never sees it):
 {context_text}"""
         stand_alone = (
             f"Every question must be about {topic}. Write questions and explanations that make "
-            "sense without the passage."
+            "sense without the source passage."
         )
         if target_difficulty:
             return f"""Create {num_questions} multiple-choice questions at the {target_difficulty.upper()} difficulty level.

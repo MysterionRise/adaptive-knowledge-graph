@@ -327,7 +327,7 @@ def test_concept_spelling_is_a_separate_key_today_and_flips_when_108_lands(monke
 SYSTEM_PROMPT_TEXT: dict[Band, tuple[str, ...]] = {
     "easy": (
         "Generate ONLY EASY questions with difficulty_score between 0.1 and 0.3",
-        "Test direct recall of facts stated in the text",
+        "Test direct recall of facts stated in the source passage",
         "Have one clearly correct answer that is explicitly stated",
         "Avoid requiring inference or connecting multiple concepts",
         "Use simple, straightforward language",
@@ -335,7 +335,7 @@ SYSTEM_PROMPT_TEXT: dict[Band, tuple[str, ...]] = {
     "medium": (
         "Generate ONLY MEDIUM difficulty questions with difficulty_score between 0.35 and 0.6",
         "Require understanding and application of concepts",
-        "May need connecting two related facts from the text",
+        "May need connecting two related facts from the source passage",
         "Test comprehension, not just memorization",
         "Have plausible distractors but a clear correct answer",
     ),

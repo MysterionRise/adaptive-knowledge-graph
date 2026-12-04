@@ -284,10 +284,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Answer key.** The options are shuffled on the server and the correct
     answer's id moves with its text, so each position is correct about a
     quarter of the time. The prompt example no longer puts the key on "b".
+    An LLM reply with duplicate option ids is an invalid reply (502).
   - **Wording.** The prompt says the student never sees the source passage
     or option letters, and forbids "the text", "the passage", "according to
     the context" and similar phrases, and references to an option by letter
-    or position, in questions and explanations.
+    or position, in questions and explanations. The difficulty bands now say
+    "the source passage" instead of "the text". Options such as "All of the
+    above" are forbidden too, as the shuffle would move them.
 
 ## [0.3.0] - 2026-10-29
 

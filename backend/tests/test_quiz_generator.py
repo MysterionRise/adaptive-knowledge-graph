@@ -806,7 +806,7 @@ class TestTopicInPrompt:
         prompt = gen._build_system_prompt(target)
 
         assert "questions about the requested topic" in prompt
-        assert "Leave out anything in the passage that is not about the topic." in prompt
+        assert "Leave out anything in the source passage that is not about the topic." in prompt
 
     @pytest.mark.asyncio
     async def test_the_llm_gets_the_topic(self):
@@ -870,7 +870,36 @@ class TestNoReferencesToTheText:
             assert invitation not in system_prompt, invitation
             assert invitation not in user_prompt, invitation
         assert "SOURCE PASSAGE (for you only; the student never sees it):" in user_prompt
-        assert "make sense without the passage" in user_prompt
+        assert "make sense without the source passage" in user_prompt
+
+    @pytest.mark.parametrize("target", [None, "easy", "medium", "hard"])
+    def test_the_prompts_say_the_text_only_to_forbid_it(self, target):
+        """The band lines and the rest of the prompts call it "the source passage"."""
+        gen, _, _ = _make_generator()
+
+        system_prompt = gen._build_system_prompt(target)
+        user_prompt = gen._build_user_prompt(3, "Passage.", target, topic="Inflation")
+
+        def citing(prompt: str) -> list[str]:
+            return [
+                line
+                for line in prompt.splitlines()
+                if "the text" in line.casefold() or "the passage" in line.casefold()
+            ]
+
+        assert citing(system_prompt) == [self._rule(system_prompt, "- Never write ")]
+        assert citing(user_prompt) == []
+
+    @pytest.mark.parametrize("target", [None, "easy", "medium", "hard"])
+    def test_system_prompt_forbids_options_that_depend_on_their_position(self, target):
+        """The shuffle (#348) would move "All of the above" to the top, so it is forbidden."""
+        gen, _, _ = _make_generator()
+
+        rule = self._rule(gen._build_system_prompt(target), "- Every option must stand on its own")
+
+        assert "shown in random order" in rule
+        for phrase in ('"All of the above"', '"None of the above"', '"Both A and C"'):
+            assert phrase in rule, phrase
 
 
 # ---------------------------------------------------------------------------
