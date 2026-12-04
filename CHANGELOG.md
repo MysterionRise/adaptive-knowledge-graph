@@ -258,6 +258,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`deepmerge`, `glob`, `minimatch`) have no fix the tooling can use and are
   allowlisted in `frontend/osv-scanner.toml` until 2027-01-31
   ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)).
+- Logged errors no longer write the caller's `X-API-Key` to the logs
+  ([#370](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/370)).
+  Tracebacks showed the value of every variable on each line, request headers
+  included, on standard output, in `logs/error.log` and, with `DEBUG=true`, in
+  `logs/debug.log`. They now show the code lines only, also in debug mode, and
+  the frames above the one that caught the error appear only with
+  `DEBUG=true`. `LOGURU_DIAGNOSE` and `LOGURU_BACKTRACE` no longer change this.
+  A test checks that a rejected key stays out of the logs too.
 - The `braces` entry is gone from `frontend/osv-scanner.toml`
   ([#166](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/166)).
   GitHub withdrew GHSA-vfj7-8cjw-p6xm on 23 October 2026 as not practically
