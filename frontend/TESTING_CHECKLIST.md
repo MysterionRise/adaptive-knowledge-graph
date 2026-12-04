@@ -52,7 +52,8 @@ invented numbers.
 
 - [ ] Example questions fill the input; an empty question disables "Compare"
 - [ ] Both panels (KG-expanded and plain retrieval) show loading states, then answers rendered as Markdown (lists and emphasis display correctly)
-- [ ] The KG panel lists the expanded concepts; both panels show retrieval counts and sources
+- [ ] The KG panel lists the expanded concepts; both panels list their sources, numbered as the answer cites them, and show shared sources, answer time and model
+- [ ] Each source is marked "Shared", "Only with KG" or "Only without KG", opens to show its chapter and text, and the line above the answers gives the overlap and both answer times
 - [ ] Differences between the two answers are easy to see
 
 ## 5. Assessment (`/assessment`)
