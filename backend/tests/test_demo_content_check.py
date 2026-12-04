@@ -635,6 +635,14 @@ def test_a_recorded_hedge_that_the_heuristic_misses_fails(script, report, case_i
         "its importance.",
         "It names the Harlem Renaissance, but does not provide a specific reason for its "
         "importance.",
+        # The recorded forms whose recorded sentences the heuristic catches by their subject
+        # ("the context does not provide ..."); with "it" as the subject only the list does
+        "It names the Harlem Renaissance, but it does not provide details about its importance.",
+        "It names the Harlem Renaissance, but it does not provide more specific information.",
+        "It names the Harlem Renaissance, but it does not provide explicit information on it.",
+        "It names the Harlem Renaissance, but it does not provide enough information to say why.",
+        "It names the Harlem Renaissance, but it does not provide the exact reasons.",
+        "It names the Harlem Renaissance, but it does not provide the specific reasons.",
         "Based on the provided context, it is not possible to determine why the Harlem "
         "Renaissance was important.",
         "There is no answer to be found in the provided context.",
@@ -759,6 +767,16 @@ def test_every_recorded_sentence_the_broad_phrases_failed_still_fails_unless_lis
     assert [sentence for sentence in released if not any(f in sentence for f in listed)] == []
     assert [fragment for fragment in listed if not any(fragment in s for s in released)] == []
     assert len(released) == 31
+
+
+def test_each_does_not_provide_form_but_details_is_from_a_recorded_answer(script):
+    forms = [phrase for phrase in script.refusal_phrases if phrase.startswith("does not provide ")]
+    sentences = _recorded_sentences(tuple(sorted(HISTORY.glob("*.json"))))
+
+    assert len(forms) == 17
+    assert [form for form in forms if not any(dcc.has_phrase(s, form) for s in sentences)] == [
+        "does not provide details"
+    ]
 
 
 def _recorded_answers() -> list[str]:

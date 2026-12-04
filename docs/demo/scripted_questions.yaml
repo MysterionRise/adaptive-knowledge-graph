@@ -163,9 +163,9 @@ quiz:
 # Two recorded good answers say what the book does not claim, and the list is narrowed for
 # these two alone:
 # - "it does not provide a one-sided view of imperialism": "does not provide" is listed only
-#   with the words that name what is missing in the recorded hedges ("a clear", "any",
-#   "specific" and the others below). So a hedge in another form passes, such as "it does not
-#   provide a thorough account of ..." or "it doesn't provide ...".
+#   with the words that name what is missing: "details", and those of the recorded hedges ("a
+#   clear", "any", "specific" and the others below). So a hedge in another form passes, such
+#   as "it does not provide a thorough account of ..." or "it doesn't provide ...".
 # - "the textbook does not suggest that budget deficits are always harmful": "textbook does
 #   not" is not listed. Every other recorded sentence with it fails on another phrase or on the
 #   heuristic ("the textbook does not mention ...").
@@ -191,9 +191,10 @@ refusal_phrases:
   - "passage doesn't"
   - "I don't have enough"
   - "I do not have enough"
-  # "does not provide" with what is missing, in the forms of the recorded hedges (see above)
-  - "does not provide information"
+  # "does not provide" with what is missing (see above): "details", and the forms of the
+  # recorded hedges
   - "does not provide details"
+  - "does not provide information"
   - "does not provide specific"
   - "does not provide more specific"
   - "does not provide explicit"
