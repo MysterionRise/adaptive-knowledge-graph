@@ -110,7 +110,7 @@ pass "Protected student profile is reachable"
 # starter and quiz topic in docs/demo/scripted_questions.yaml, with the rules listed there
 echo "Checking the scripted chat questions, chat starters and quiz topics..."
 poetry run python scripts/demo_content_check.py --api-url "$API_URL" \
-    || fail "A scripted demo answer broke a content rule (see above; the rules are in docs/demo/scripted_questions.yaml)"
+    || fail "The scripted demo content check failed (see above; the questions and rules are in docs/demo/scripted_questions.yaml)"
 pass "Scripted chat questions, chat starters and quiz topics pass the content rules"
 
 echo "Checking demo readiness endpoint..."

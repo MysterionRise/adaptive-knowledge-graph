@@ -116,7 +116,10 @@ def test_the_response_example_sources_look_like_the_api_returns_them():
 
 
 def test_the_demo_check_asks_the_golden_question():
-    """The gate asks the questions in docs/demo/scripted_questions.yaml (#361)."""
+    """The gate asks the questions in docs/demo/scripted_questions.yaml (#361).
+
+    It asks with top_k 5, as the chat page and the committed evaluation runs do.
+    """
     script = load_script(DEMO_QUESTIONS)
     question = _case(EXAMPLE_CASE)["question"]
 
@@ -124,7 +127,7 @@ def test_the_demo_check_asks_the_golden_question():
     assert ask_payload(question, script.subject) == {
         "question": question,
         "subject": "us_history",
-        "top_k": 3,
+        "top_k": 5,
         "use_kg_expansion": True,
     }
     assert TRACKED_FAILURE not in DEMO_CHECK.read_text(encoding="utf-8")

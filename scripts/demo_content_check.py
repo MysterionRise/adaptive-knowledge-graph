@@ -6,14 +6,19 @@ an expanded concept; a quiz question with options), so it passed a refusal and a
 about "the text". This script asks the questions in docs/demo/scripted_questions.yaml against
 the running API and applies the rules listed there:
 
-- **Chat questions:** the shape checks; no refusal or hedge phrase; the expected terms; a
-  source from an expected section, when the file names one; fewer than half of the sources
+- **Chat questions:** the shape checks; no refusal (a refusal or hedge phrase from the file,
+  or a sentence that `scripts/evaluate_rag.py`'s refusal heuristic flags); the expected terms;
+  a source from an expected section, when the file names one; fewer than half of the sources
   from "Further Reading" or a review block.
-- **Chat starters:** no refusal or hedge phrase (#340). A starter that is also a chat question
-  is asked once, under the chat question's rules.
+- **Chat starters:** no refusal (#340). A starter that is also a chat question is asked once,
+  under the chat question's rules.
 - **Quiz topics:** the shape checks; each question names the topic or an accepted term in its
   text or an option; no question, option or explanation refers to a text the student never
   sees (#349).
+
+Chat requests use top_k 5, as the chat page and the committed evaluation runs do. A request
+that gets HTTP 429 waits as the response asks (at most 65 seconds) and is retried up to twice:
+`make demo-eval` paces itself to the same /ask limit and may have used part of the window.
 
 Each failure names the question (or the quiz topic) and the rule it broke. The exit status is
 1 when a rule fails and 2 when the questions file cannot be read.
@@ -25,6 +30,7 @@ import argparse
 import os
 import re
 import sys
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -34,15 +40,30 @@ from typing import Any
 import httpx
 import yaml
 
-from backend.app.core.eval_attribution import source_matches
-from backend.app.rag.retriever import is_reference_section
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-QUESTIONS_FILE = Path(__file__).resolve().parents[1] / "docs" / "demo" / "scripted_questions.yaml"
+from backend.app.core.eval_attribution import source_matches  # noqa: E402
+from backend.app.rag.retriever import is_reference_section  # noqa: E402
+from scripts.evaluate_rag import (  # noqa: E402
+    _SENTENCE_BREAK_RE,
+    _looks_like_refusal,
+    _retry_after_seconds,
+)
 
-# The request the gate has always sent; the chat page asks with top_k 5.
-CHAT_TOP_K = 3
+QUESTIONS_FILE = PROJECT_ROOT / "docs" / "demo" / "scripted_questions.yaml"
+
+# The chat page and every committed evaluation run ask with top_k 5. With hybrid retrieval
+# top_k also caps each channel before fusion, so a top_k 3 request does not return the first
+# three sources of a top_k 5 one. The recorded answers the rules were checked on are top_k 5.
+CHAT_TOP_K = 5
 QUIZ_NUM_QUESTIONS = 1
 DEFAULT_TIMEOUT_SECONDS = 120.0
+# HTTP 429: wait for Retry-After, capped, and retry. The API's default /ask limit is 10 per
+# minute, and `make demo-eval` may have used part of the current window.
+MAX_RATE_LIMIT_RETRIES = 2
+MAX_RETRY_WAIT_SECONDS = 65.0
 MIN_ANSWER_CHARS = 40
 ASK_PATH = "/api/v1/ask"
 QUIZ_PATH = "/api/v1/quiz/generate"
@@ -59,6 +80,7 @@ RULE_UNSEEN_TEXT = "unseen text"
 
 _QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 _SNIPPET_CHARS = 60
+_SENTENCE_CHARS = 200
 
 
 @dataclass(frozen=True)
@@ -324,12 +346,39 @@ def chat_shape_failures(item: str, response: Mapping[str, Any]) -> list[Failure]
     return failures
 
 
+def refusal_sentence(answer: str) -> str | None:
+    """The first sentence that the refusal heuristic of scripts/evaluate_rag.py flags.
+
+    The heuristic checks each sentence on its own, so an answer is flagged exactly when one of
+    its sentences is.
+    """
+    for sentence in _SENTENCE_BREAK_RE.split(answer):
+        if sentence.strip() and _looks_like_refusal(sentence):
+            return sentence
+    return None
+
+
+def _shortened(text: str, limit: int = _SENTENCE_CHARS) -> str:
+    text = _normalise(text)
+    return text if len(text) <= limit else f"{text[:limit]}..."
+
+
 def refusal_failures(item: str, answer: str, phrases: Iterable[str]) -> list[Failure]:
+    """A refusal or hedge phrase from the questions file, else a sentence the heuristic flags."""
     found = find_phrase(answer, phrases)
-    if found is None:
-        return []
-    phrase, snippet = found
-    return [Failure(item, RULE_REFUSAL, f'the answer says "{phrase}": "{snippet}"')]
+    if found is not None:
+        phrase, snippet = found
+        return [Failure(item, RULE_REFUSAL, f'the answer says "{phrase}": "{snippet}"')]
+    sentence = refusal_sentence(answer)
+    if sentence is not None:
+        return [
+            Failure(
+                item,
+                RULE_REFUSAL,
+                f'the answer declines for lack of support: "{_shortened(sentence)}"',
+            )
+        ]
+    return []
 
 
 def expected_term_failures(item: str, answer: str, question: ChatQuestion) -> list[Failure]:
@@ -484,20 +533,45 @@ def quiz_params(topic: str, subject: str) -> dict[str, str | int]:
 
 
 def _request(
-    client: httpx.Client, item: str, method: str, path: str, **kwargs: Any
+    client: httpx.Client,
+    item: str,
+    method: str,
+    path: str,
+    *,
+    report: Callable[[str], None] = print,
+    sleep: Callable[[float], None] = time.sleep,
+    **kwargs: Any,
 ) -> Mapping[str, Any] | Failure:
-    """The JSON object a request returned, or a failure of the request rule."""
-    try:
-        response = client.request(method, path, **kwargs)
-    except httpx.HTTPError as error:
-        return Failure(item, RULE_REQUEST, f"{method} {path} failed: {error}")
+    """The JSON object a request returned, or a failure of the request rule.
+
+    HTTP 429 is retried up to ``MAX_RATE_LIMIT_RETRIES`` times. Each wait is the response's
+    Retry-After header, else its ``retry_after`` window, at most ``MAX_RETRY_WAIT_SECONDS``
+    (that cap when the response gives neither).
+    """
+    retries = 0
+    while True:
+        try:
+            response = client.request(method, path, **kwargs)
+        except httpx.HTTPError as error:
+            return Failure(item, RULE_REQUEST, f"{method} {path} failed: {error}")
+        if response.status_code != 429 or retries >= MAX_RATE_LIMIT_RETRIES:
+            break
+        wait = _retry_after_seconds(response)
+        wait = MAX_RETRY_WAIT_SECONDS if wait is None else min(wait, MAX_RETRY_WAIT_SECONDS)
+        retries += 1
+        report(
+            f"WAIT: {item} was rate limited (HTTP 429); "
+            f"retry {retries}/{MAX_RATE_LIMIT_RETRIES} in {wait:.0f}s"
+        )
+        sleep(wait)
     if response.status_code != 200:
-        hint = " (rate limited: wait a minute, then run the check again)"
+        hint = (
+            f" after {retries} retries (rate limited: wait a minute, then run the check again)"
+            if response.status_code == 429
+            else ""
+        )
         return Failure(
-            item,
-            RULE_REQUEST,
-            f"{method} {path} returned HTTP {response.status_code}"
-            + (hint if response.status_code == 429 else ""),
+            item, RULE_REQUEST, f"{method} {path} returned HTTP {response.status_code}{hint}"
         )
     try:
         body = response.json()
@@ -509,9 +583,15 @@ def _request(
 
 
 def run_checks(
-    script: DemoScript, client: httpx.Client, report: Callable[[str], None] = print
+    script: DemoScript,
+    client: httpx.Client,
+    report: Callable[[str], None] = print,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> list[Failure]:
-    """Ask every scripted question, starter and quiz topic once; report and return failures."""
+    """Ask every scripted question, starter and quiz topic once; report and return failures.
+
+    Only a rate-limited request (HTTP 429) is sent again.
+    """
     failures: list[Failure] = []
 
     def record(item: str, found: list[Failure]) -> None:
@@ -525,7 +605,15 @@ def run_checks(
     for question in dict.fromkeys([*scripted, *script.chat_starters]):
         entry = scripted.get(question)
         item = chat_item(question) if entry else starter_item(question)
-        body = _request(client, item, "POST", ASK_PATH, json=ask_payload(question, script.subject))
+        body = _request(
+            client,
+            item,
+            "POST",
+            ASK_PATH,
+            report=report,
+            sleep=sleep,
+            json=ask_payload(question, script.subject),
+        )
         if isinstance(body, Failure):
             record(item, [body])
         elif entry:
@@ -536,13 +624,23 @@ def run_checks(
     for topic in script.quiz:
         item = quiz_item(topic.topic)
         body = _request(
-            client, item, "POST", QUIZ_PATH, params=quiz_params(topic.topic, script.subject)
+            client,
+            item,
+            "POST",
+            QUIZ_PATH,
+            report=report,
+            sleep=sleep,
+            params=quiz_params(topic.topic, script.subject),
         )
         record(item, [body] if isinstance(body, Failure) else check_quiz(topic, body, script))
     return failures
 
 
-def main(argv: Sequence[str] | None = None, transport: httpx.BaseTransport | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    transport: httpx.BaseTransport | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
     parser = argparse.ArgumentParser(
         description="Ask the scripted demo questions and check what the answers say (#361)."
     )
@@ -580,7 +678,7 @@ def main(argv: Sequence[str] | None = None, transport: httpx.BaseTransport | Non
         headers=headers,
         transport=transport,
     ) as client:
-        failures = run_checks(script, client)
+        failures = run_checks(script, client, sleep=sleep)
     if failures:
         print(
             f"{len(failures)} content rule failure(s); the rules are in {args.questions}",

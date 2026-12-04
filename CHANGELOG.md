@@ -290,13 +290,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   questions, the US History chat starters and the quiz topics listed in
   `docs/demo/scripted_questions.yaml`, which the demo scripts point to, and
   `scripts/demo_content_check.py` applies the rules listed there: no refusal
-  or hedge phrase, the expected terms and sections, fewer than half of the
-  sources from "Further Reading" or review questions, and quiz questions that
-  name their topic and do not refer to "the text" or "the passage". Each
-  failure names the question and the rule, and the old shape checks stay. The
-  quiz topics are the Assessment page's "The American Revolution" (the gate
-  asked "American Revolution" before) and "The Constitution". A test keeps the
-  file's starters equal to those in `frontend/lib/examples.ts`.
+  (a refusal or hedge phrase listed there, or a sentence that the refusal
+  heuristic of `scripts/evaluate_rag.py` flags), the expected terms and
+  sections, fewer than half of the sources from "Further Reading" or review
+  questions, and quiz questions that name their topic and do not refer to "the
+  text" or "the passage". Each failure names the question and the rule, and
+  the old shape checks stay. Chat questions are asked with top_k 5, as the
+  chat page asks them (the gate asked with top_k 3), and a rate-limited
+  request waits for `Retry-After` and is retried twice. The quiz topics are the
+  Assessment page's "The American Revolution" (the gate asked "American
+  Revolution" before) and "The Constitution". A test keeps the file's starters
+  equal to those in `frontend/lib/examples.ts`.
 
 ## [0.3.0] - 2026-10-29
 

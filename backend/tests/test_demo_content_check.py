@@ -13,10 +13,13 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
 
+from backend.app.core.settings import settings
+from backend.app.rag.retriever import OpenSearchRetriever
 from scripts import demo_content_check as dcc
 from scripts.demo_content_check import (
     RULE_EXPECTED_SECTIONS,
@@ -34,9 +37,12 @@ from scripts.demo_content_check import (
     check_chat_question,
     check_chat_starter,
     check_quiz,
+    expected_section_failures,
     load_script,
     parse_script,
+    refusal_sentence,
 )
+from scripts.evaluate_rag import _looks_like_refusal
 
 pytestmark = pytest.mark.unit
 
@@ -44,6 +50,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 QUESTIONS_FILE = REPO_ROOT / "docs" / "demo" / "scripted_questions.yaml"
 HISTORY = REPO_ROOT / "docs" / "evals" / "history"
 EXAMPLES_TS = REPO_ROOT / "frontend" / "lib" / "examples.ts"
+CHAT_PAGE = REPO_ROOT / "frontend" / "app" / "chat" / "page.tsx"
 DEMO_DOCS = REPO_ROOT / "docs" / "demo"
 GATE = REPO_ROOT / "scripts" / "demo_client_check.sh"
 
@@ -79,14 +86,18 @@ def script() -> dcc.DemoScript:
 
 
 def _recorded(report: str, case_id: str, arm: str = "kg") -> dict[str, Any]:
-    """One arm of a committed evaluation result, as the gate would see it (three sources)."""
+    """One arm of a committed evaluation result.
+
+    The committed runs asked with top_k 5, as the gate does (`dcc.CHAT_TOP_K`).
+    """
     data = json.loads((HISTORY / report).read_text(encoding="utf-8"))
     result = next(result for result in data["results"] if result["id"] == case_id)
     recorded = result[arm]
+    assert len(recorded["sources"]) <= dcc.CHAT_TOP_K
     return {
         "question": result["question"],
         "answer": recorded["answer"],
-        "sources": recorded["sources"][: dcc.CHAT_TOP_K],
+        "sources": recorded["sources"],
         "expanded_concepts": recorded["expanded_concepts"],
     }
 
@@ -112,8 +123,9 @@ def _assert_named(failures: list[Failure], asked: str) -> None:
 # the rest: 1,348 characters, 3 sources with "Further Reading" third, expanded concepts
 # ["American Revolution"]. The second paragraph is not quoted there: it is a sentence of the
 # committed 2026-10-27 answer to the same question, with no refusal wording, so only the quoted
-# sentence can trip the refusal rule. The sources are the KG run's first three in that report,
-# where "Further Reading" is third too.
+# sentence can trip the refusal rule. #361's request asked with top_k 3 (the gate's request
+# then) and got 3 sources. The fixture takes the first three sources of the KG run in that
+# report, a top_k 5 run, where "Further Reading" is third too.
 ISSUE_361_OPENING = (
     "**The provided context doesn't contain enough information to explain what caused the "
     "American Revolution.**"
@@ -130,7 +142,7 @@ def _issue_361_answer() -> dict[str, Any]:
             "particularly in the middle colonies of New York, New Jersey, and Pennsylvania."
             f"\n\n{ATTRIBUTION}"
         ),
-        "sources": recorded["sources"],
+        "sources": recorded["sources"][:3],
         "expanded_concepts": ["American Revolution"],
     }
 
@@ -386,6 +398,81 @@ def test_a_curly_apostrophe_and_a_line_break_do_not_hide_a_refusal(script):
     assert _rules(failures) == {RULE_REFUSAL}
 
 
+# #340's wording for its starters, as a starter answer
+ISSUE_340_REFUSAL = (
+    "The passages don't contain enough information to explain why the Harlem Renaissance was "
+    "important."
+)
+
+
+def test_the_refusal_wording_of_340_fails_a_starter(script):
+    starter = "What was the Harlem Renaissance and why was it important?"
+
+    failures = check_chat_starter(starter, {"answer": ISSUE_340_REFUSAL}, script)
+
+    assert _rules(failures) == {RULE_REFUSAL}
+    assert failures[0].detail.startswith(
+        'the answer says "don\'t contain enough information": "The passages don\'t contain'
+    )
+    _assert_named(failures, starter)
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        "The passage doesn't provide details about why the Harlem Renaissance mattered.",
+        "The sources do not contain enough information to answer this question.",
+        "The context lacks information about the Harlem Renaissance.",
+        "I cannot answer this question based on the passages provided.",
+        "The excerpts don't mention the Harlem Renaissance.",
+        "The given passages don't address this question.",
+        "I'm sorry, but I can't find information about that in the context.",
+        "There is no information about the Harlem Renaissance in these excerpts.",
+    ],
+)
+def test_other_refusal_wordings_fail_a_starter(script, refusal):
+    starter = "What was the Harlem Renaissance and why was it important?"
+    answer = f"{refusal}\n\n{ATTRIBUTION}"
+
+    failures = check_chat_starter(starter, {"answer": answer}, script)
+
+    assert _rules(failures) == {RULE_REFUSAL}
+    _assert_named(failures, starter)
+
+
+def test_a_refusal_the_heuristic_finds_is_quoted_in_the_failure(script):
+    response = _stamp_act_answer()
+    refusal = "I cannot answer the second part of this question based on the passages provided."
+    response["answer"] = response["answer"].replace(ATTRIBUTION, f"{refusal}\n\n{ATTRIBUTION}")
+
+    failures = check_chat_question(script.chat_question(STAMP_ACT), response, script)
+
+    assert [(failure.rule, failure.detail) for failure in failures] == [
+        (RULE_REFUSAL, f'the answer declines for lack of support: "{refusal}"')
+    ]
+    _assert_named(failures, STAMP_ACT)
+
+
+def _recorded_answers() -> list[str]:
+    """Every distinct answer in the committed evaluation reports."""
+    answers: dict[str, None] = {}
+    for path in sorted(HISTORY.glob("*.json")):
+        for result in json.loads(path.read_text(encoding="utf-8")).get("results", []):
+            for arm in ("kg", "plain"):
+                answer = (result.get(arm) or {}).get("answer")
+                if answer:
+                    answers[answer] = None
+    return list(answers)
+
+
+def test_the_refusal_sentence_is_found_exactly_when_the_eval_heuristic_flags_the_answer():
+    answers = _recorded_answers()
+
+    assert len(answers) > 100
+    for answer in answers:
+        assert (refusal_sentence(answer) is not None) == _looks_like_refusal(answer)
+
+
 def test_an_answer_without_the_expected_terms_fails(script):
     response = _recorded(TEA_PARTY_REPORTS[0], "us_history_boston_tea_party")
     response["answer"] = (
@@ -413,6 +500,26 @@ def test_terms_match_whole_words_only(script):
     assert _rules(failures) == {RULE_EXPECTED_TERMS}
 
 
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Merchants in the port cities signed non-importation agreements [3].",
+        "Crowds of protesters forced the stamp distributors to resign [3].",
+        "Colonists were soon protesting in the streets of Boston [3].",
+        "Colonists answered it by boycotting British goods [3].",
+    ],
+)
+def test_the_stamp_act_answer_may_use_the_word_forms_of_the_book(script, sentence):
+    """data/raw/us_history/m50023.md writes "non-importation", "protesters" and so on."""
+    response = _stamp_act_answer()
+    response["answer"] = (
+        "The Stamp Act of 1765 required colonists to buy a revenue stamp for almost every "
+        f"kind of printed paper [1][2]. {sentence}\n\n{ATTRIBUTION}"
+    )
+
+    assert check_chat_question(script.chat_question(STAMP_ACT), response, script) == []
+
+
 def test_an_answer_without_a_source_from_the_expected_section_fails(script):
     response = _recorded(TEA_PARTY_REPORTS[0], "us_history_boston_tea_party")
     response["sources"] = [
@@ -427,7 +534,7 @@ def test_an_answer_without_a_source_from_the_expected_section_fails(script):
     britain = "Britain’s Law-and-Order Strategy and Its Consequences"  # as recorded
     assert failures[0].detail == (
         'no source is from "The Destruction of the Tea and the Coercive Acts"; the sources are '
-        f'"{britain}", "{britain}"'
+        f'"{britain}", "{britain}", "Introduction"'
     )
     _assert_named(failures, TEA_PARTY)
 
@@ -452,6 +559,88 @@ def test_the_shape_checks_stay(script, change, detail):
 def test_a_starter_is_only_checked_for_refusals(script):
     """A starter has no expected terms: a short answer without sources is not its failure."""
     assert check_chat_starter("Any starter?", {"answer": "Yes [1].", "sources": []}, script) == []
+
+
+# ---------------------------------------------------------------------------
+# The gate's top_k
+# ---------------------------------------------------------------------------
+
+# The only committed retrieval trace of the Tea Party question: a top_k 5 run with KG
+# expansion, hybrid retrieval and the reranker off, as the API runs by default.
+TEA_PARTY_TRACE_REPORT = "2026-11-04-cb72cad275ad.json"
+TEA_PARTY_SECTION = "The Destruction of the Tea and the Coercive Acts"
+
+
+def _retrieved_again(top_k: int, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """The recorded kNN and BM25 hits for the Tea Party question, retrieved at ``top_k``.
+
+    With hybrid retrieval, top_k is also each channel's search size before fusion. The trace
+    keeps each channel's five hits in rank order; a smaller search is taken to return the
+    first of them. The real retriever then fuses them as /ask does.
+    """
+    data = json.loads((HISTORY / TEA_PARTY_TRACE_REPORT).read_text(encoding="utf-8"))
+    result = next(item for item in data["results"] if item["id"] == "us_history_boston_tea_party")
+    stages = {stage["name"]: stage for stage in result["kg"]["trace"]["stages"]}
+    sections = {candidate["id"]: candidate["section"] for candidate in stages["fuse"]["candidates"]}
+
+    def channel(name: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "_id": hit["id"],
+                "_source": {"id": hit["id"], "text": "", "section": sections[hit["id"]]},
+            }
+            for hit in stages[name]["hits"]
+        ]
+
+    knn, bm25 = channel("knn"), channel("bm25")
+    monkeypatch.setattr(settings, "retrieval_mode", "hybrid")
+    with patch("backend.app.rag.retriever.get_embedding_model"):
+        retriever = OpenSearchRetriever(index_name="textbook_chunks_us_history")
+    retriever.client = MagicMock()
+    retriever.client.search.side_effect = lambda index, body: {
+        "hits": {"hits": (bm25 if "multi_match" in str(body) else knn)[: body["size"]]}
+    }
+    return retriever.retrieve(TEA_PARTY, top_k=top_k)
+
+
+def _trace_report_sources() -> list[dict[str, Any]]:
+    """The KG sources recorded with the trace (a retrieval-only run: no answer)."""
+    data = json.loads((HISTORY / TEA_PARTY_TRACE_REPORT).read_text(encoding="utf-8"))
+    result = next(item for item in data["results"] if item["id"] == "us_history_boston_tea_party")
+    sources: list[dict[str, Any]] = result["kg"]["sources"]
+    return sources
+
+
+def test_retrieving_the_recorded_hits_again_gives_the_recorded_sources(monkeypatch):
+    recorded = _trace_report_sources()
+
+    sources = _retrieved_again(5, monkeypatch)
+
+    assert [(source["section"], round(source["score"], 6)) for source in sources] == [
+        (source["section"], round(source["score"], 6)) for source in recorded
+    ]
+
+
+def test_at_the_gate_top_k_the_recorded_retrieval_cites_the_expected_section(script, monkeypatch):
+    sources = _retrieved_again(dcc.CHAT_TOP_K, monkeypatch)
+
+    assert expected_section_failures("Tea Party", sources, script.chat_question(TEA_PARTY)) == []
+
+
+def test_at_top_k_3_the_recorded_retrieval_drops_the_expected_section(monkeypatch):
+    """Why the gate asks with top_k 5: the first three of five are not what top_k 3 returns."""
+    recorded = _trace_report_sources()
+
+    sources = _retrieved_again(3, monkeypatch)
+
+    assert TEA_PARTY_SECTION in [source["section"] for source in recorded[:3]]
+    assert TEA_PARTY_SECTION not in [source["section"] for source in sources]
+
+
+def test_the_gate_asks_with_the_top_k_of_the_chat_page():
+    assert re.findall(r"\btop_k: (\d+)", CHAT_PAGE.read_text(encoding="utf-8")) == [
+        str(dcc.CHAT_TOP_K)
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -586,6 +775,16 @@ def test_the_quiz_shape_checks_stay(script, response, detail):
 # ---------------------------------------------------------------------------
 
 
+# A TypeScript string in single or double quotes. Prettier (singleQuote) writes a string that
+# contains an apostrophe in double quotes.
+_TS_STRING = re.compile(r"""(['"])((?:(?!\1)[^\\]|\\.)*)\1""", re.S)
+
+
+def _ts_strings(source: str) -> list[str]:
+    """The string literals in a piece of TypeScript, unescaped."""
+    return [re.sub(r"\\(.)", r"\1", match.group(2)) for match in _TS_STRING.finditer(source)]
+
+
 def _ts_chat_starters() -> list[str]:
     """`CHAT_EXAMPLES.us_history` in frontend/lib/examples.ts."""
     source = EXAMPLES_TS.read_text(encoding="utf-8")
@@ -593,8 +792,22 @@ def _ts_chat_starters() -> list[str]:
     assert block is not None
     starters = re.search(r"^\s*us_history: \[(.*?)\]", block.group(1), re.S | re.M)
     assert starters is not None
-    return [
-        value.replace("\\'", "'") for value in re.findall(r"'((?:[^'\\]|\\.)*)'", starters.group(1))
+    return _ts_strings(starters.group(1))
+
+
+def test_the_string_parser_reads_both_quote_styles():
+    source = """
+    'Why did colonists protest with the Boston Tea Party?',
+    "What was the Harlem Renaissance's legacy?",
+    'Why was the \\'Gilded Age\\' called that?',
+    "What did \\"Manifest Destiny\\" mean?",
+    """
+
+    assert _ts_strings(source) == [
+        "Why did colonists protest with the Boston Tea Party?",
+        "What was the Harlem Renaissance's legacy?",
+        "Why was the 'Gilded Age' called that?",
+        'What did "Manifest Destiny" mean?',
     ]
 
 
@@ -659,6 +872,8 @@ def test_the_gate_runs_the_content_check():
     gate = GATE.read_text(encoding="utf-8")
 
     assert 'poetry run python scripts/demo_content_check.py --api-url "$API_URL"' in gate
+    # Exit status 2 is an unreadable questions file, not a broken rule: the message says neither
+    assert '|| fail "The scripted demo content check failed (see above;' in gate
 
 
 # ---------------------------------------------------------------------------
@@ -764,7 +979,7 @@ def test_the_check_asks_each_question_once_and_passes(script, capsys, monkeypatc
     assert asks[0] == {
         "question": STAMP_ACT,
         "subject": "us_history",
-        "top_k": 3,
+        "top_k": 5,
         "use_kg_expansion": True,
     }
     quizzes = [request for request in requests if request.url.path == dcc.QUIZ_PATH]
@@ -808,14 +1023,111 @@ def test_the_check_fails_on_the_recorded_answers_and_names_each(script, capsys, 
 
 def test_a_failed_request_names_the_question(script, capsys):
     requests: list[httpx.Request] = []
-    transport = _fake_api(script, {}, {}, requests, status=429)
+    sleeps: list[float] = []
+    transport = _fake_api(script, {}, {}, requests, status=503)
 
-    assert dcc.main(["--api-url", "http://127.0.0.1:8000"], transport=transport) == 1
+    assert (
+        dcc.main(["--api-url", "http://127.0.0.1:8000"], transport=transport, sleep=sleeps.append)
+        == 1
+    )
 
     out = capsys.readouterr().out
     assert (
         f'FAIL: chat question "{STAMP_ACT}" broke the "{RULE_REQUEST}" rule: POST /api/v1/ask '
-        "returned HTTP 429 (rate limited: wait a minute, then run the check again)"
+        "returned HTTP 503\n"
     ) in out
     assert f'FAIL: quiz topic "{REVOLUTION}" broke the "{RULE_REQUEST}" rule' in out
+    # Only HTTP 429 is retried
     assert len(requests) == 7
+    assert sleeps == []
+
+
+def _too_many_requests(
+    headers: dict[str, str] | None = None, retry_after: str = ""
+) -> httpx.Response:
+    body = {"detail": "Rate limit exceeded"} | ({"retry_after": retry_after} if retry_after else {})
+    return httpx.Response(429, json=body, headers=headers)
+
+
+def test_a_rate_limited_request_waits_for_retry_after_and_is_sent_again(
+    script, capsys, monkeypatch
+):
+    """`make demo-eval` may have used part of the /ask window just before the gate runs."""
+    monkeypatch.delenv("API_KEY", raising=False)
+    requests: list[httpx.Request] = []
+    sleeps: list[float] = []
+    good = _fake_api(script, _good_answers(script), _good_quizzes(), requests)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if not requests:
+            requests.append(request)
+            return _too_many_requests({"Retry-After": "7"}, "1 minute")
+        return good.handle_request(request)
+
+    transport = httpx.MockTransport(handle)
+
+    assert (
+        dcc.main(["--api-url", "http://127.0.0.1:8000"], transport=transport, sleep=sleeps.append)
+        == 0
+    )
+
+    assert sleeps == [7.0]
+    asked = [json.loads(request.content)["question"] for request in requests[:3]]
+    assert asked == [STAMP_ACT, STAMP_ACT, TEA_PARTY]
+    out = capsys.readouterr().out
+    assert (
+        f'WAIT: chat question "{STAMP_ACT}" was rate limited (HTTP 429); retry 1/2 in 7s\n'
+        f'OK: chat question "{STAMP_ACT}"\n'
+    ) in out
+
+
+@pytest.mark.parametrize(
+    ("response", "wait"),
+    [
+        (_too_many_requests({"Retry-After": "7"}), 7.0),
+        (_too_many_requests({"Retry-After": "300"}), dcc.MAX_RETRY_WAIT_SECONDS),
+        (_too_many_requests(retry_after="1 minute"), 60.0),
+        (_too_many_requests(), dcc.MAX_RETRY_WAIT_SECONDS),
+    ],
+)
+def test_the_wait_follows_retry_after_up_to_a_cap(response, wait):
+    """Retry-After, else the API's `retry_after` window, at most 65 seconds."""
+    sleeps: list[float] = []
+    responses = iter([response, httpx.Response(200, json={"answer": "An answer [1]."})])
+    transport = httpx.MockTransport(lambda request: next(responses))
+
+    with httpx.Client(base_url="http://127.0.0.1:8000", transport=transport) as client:
+        body = dcc._request(
+            client, "item", "POST", dcc.ASK_PATH, report=lambda line: None, sleep=sleeps.append
+        )
+
+    assert body == {"answer": "An answer [1]."}
+    assert sleeps == [wait]
+    assert dcc.MAX_RETRY_WAIT_SECONDS == 65.0
+
+
+def test_a_request_still_rate_limited_after_two_retries_fails(script, capsys):
+    requests: list[httpx.Request] = []
+    sleeps: list[float] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return _too_many_requests({"Retry-After": "60"}, "1 minute")
+
+    transport = httpx.MockTransport(handle)
+
+    assert (
+        dcc.main(["--api-url", "http://127.0.0.1:8000"], transport=transport, sleep=sleeps.append)
+        == 1
+    )
+
+    # Seven items (five questions, two quiz topics), each sent three times
+    assert len(requests) == 21
+    assert sleeps == [60.0] * 14
+    out = capsys.readouterr().out
+    assert (
+        f'FAIL: chat question "{STAMP_ACT}" broke the "{RULE_REQUEST}" rule: POST /api/v1/ask '
+        "returned HTTP 429 after 2 retries (rate limited: wait a minute, then run the check "
+        "again)"
+    ) in out
+    assert f'FAIL: quiz topic "{REVOLUTION}" broke the "{RULE_REQUEST}" rule' in out

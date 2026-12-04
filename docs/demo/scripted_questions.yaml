@@ -2,13 +2,16 @@
 # requires of their answers (#361).
 #
 # `scripts/demo_content_check.py` asks every chat question and every US History chat starter
-# below (`POST /api/v1/ask`, top_k 3, KG expansion on) and generates a one-question quiz for
-# every quiz topic (`POST /api/v1/quiz/generate`). It fails when a response breaks a rule
-# here, and each failure names the question and the rule.
+# below (`POST /api/v1/ask`, top_k 5 as on the chat page, KG expansion on) and generates a
+# one-question quiz for every quiz topic (`POST /api/v1/quiz/generate`). It fails when a
+# response breaks a rule here, and each failure names the question and the rule.
 #
 # Change a scripted question here and in the script that asks it in the same commit.
-# `backend/tests/test_demo_content_check.py` checks that every question and quiz topic the
-# scripts name is listed here, and that the chat starters match `frontend/lib/examples.ts`.
+# `backend/tests/test_demo_content_check.py` checks that the questions the scripts show in
+# one-line ```text blocks are the chat questions here, that the topics they name with "Use
+# `...`" or "quiz for `...`" are the quiz topics here, and that the chat starters match
+# `frontend/lib/examples.ts`. Questions elsewhere, such as the curl examples in DEMO_PLAN.md,
+# are not checked.
 #
 # Matching ignores case and runs of whitespace, and works on whole words: "tax" matches "Tax"
 # but not "taxes", so list every form you accept.
@@ -22,7 +25,9 @@ subject: us_history
 # have fewer than half of its sources from "Further Reading" or a review block.
 chat:
   # The question in CLIENT_DEMO_30MIN.md, DEMO_5MIN.md, DEMO_PLAYBOOK.md and DEMO_PLAN.md. No
-  # committed evaluation run asked it, so no section is required yet.
+  # committed evaluation run asked it, so no section is required yet. The `any_of` terms
+  # include the forms the book's section uses (data/raw/us_history/m50023.md: "non-importation",
+  # "protesters", "protesting", "boycotting").
   - question: "What was the Stamp Act and how did it lead to colonial resistance?"
     expected_terms:
       all_of: ["Stamp Act"]
@@ -34,16 +39,22 @@ chat:
         - "boycott"
         - "boycotts"
         - "boycotted"
+        - "boycotting"
+        - "non-importation"
         - "nonimportation"
         - "protest"
         - "protests"
         - "protested"
+        - "protesting"
+        - "protesters"
         - "riot"
         - "riots"
 
   # The follow-up in CLIENT_DEMO_30MIN.md and DEMO_PLAYBOOK.md, and a chat starter. Every
   # committed KG answer to it (docs/evals/history) names the Tea Act and one of the `any_of`
-  # terms, and cites this section among its first three sources.
+  # terms, and every committed KG run cites this section among its five sources (top_k 5, as
+  # the gate asks). Replayed at top_k 3, the one committed retrieval trace of this question
+  # drops it (see the tests).
   - question: "Why did colonists protest with the Boston Tea Party?"
     expected_terms:
       all_of: ["Tea Act"]
@@ -136,18 +147,34 @@ quiz:
       - "amendment"
       - "amendments"
 
-# A chat answer that uses one of these refuses or hedges. The first group comes from #340 and
-# #361, the second from the hedges in the answers recorded in docs/evals/history. An answer
-# that talks about "the provided context" talks about the retrieval, not the subject: every
-# recorded answer to the old first starter did, and no recorded answer to today's starters.
+# A chat answer that uses one of these refuses or hedges. The first group is the refusal
+# wording that #340 ("the passages don't contain enough information", "the provided passages
+# do not explain") and #361 ("doesn't contain enough information") quote, with its other
+# forms, and common hedges. The second comes from the hedges in the answers recorded in
+# docs/evals/history, with their contracted forms. An answer that talks about "the provided
+# context" talks about the retrieval, not the subject: every recorded answer to the old first
+# starter did, and no recorded answer to today's starters. Some good answers say it too
+# ("Based on the provided context, ..."), and the gate fails them: none of the recorded answers
+# to the questions and starters here does.
+#
+# The check also fails a chat answer with a sentence that the refusal heuristic of
+# `scripts/evaluate_rag.py` flags (`_looks_like_refusal`). It catches other wordings, such as
+# "I cannot answer this question based on the passages provided".
 refusal_phrases:
+  # #340, #361 and common hedges
   - "doesn't contain enough information"
   - "does not contain enough information"
+  - "don't contain enough information"
+  - "do not contain enough information"
   - "not enough information"
+  - "passages don't"
+  - "passages do not"
+  - "passage doesn't"
   - "I don't have enough"
   - "I do not have enough"
   - "the provided context"
   - "does not provide"
+  # Recorded in docs/evals/history
   - "context does not"
   - "context doesn't"
   - "context provided does not"
@@ -155,7 +182,6 @@ refusal_phrases:
   - "text doesn't"
   - "textbook does not"
   - "passage does not"
-  - "passages do not"
   - "does not directly answer"
   - "does not directly address"
   - "there is no mention"
