@@ -23,6 +23,7 @@ from backend.app.api.routes.ask import (
 )
 from backend.app.main import app
 from backend.app.rag.chunker import chunk_for_rag
+from scripts.demo_content_check import ask_payload, load_script
 
 pytestmark = pytest.mark.unit
 
@@ -30,6 +31,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GOLDEN_SET = REPO_ROOT / "data" / "evals" / "golden_qa.yaml"
 US_HISTORY_BOOK = REPO_ROOT / "data" / "processed" / "books_us_history.jsonl"
 DEMO_CHECK = REPO_ROOT / "scripts" / "demo_client_check.sh"
+DEMO_QUESTIONS = REPO_ROOT / "docs" / "demo" / "scripted_questions.yaml"
 
 TRACKED_FAILURE = "What caused the American Revolution?"
 EXAMPLE_CASE = "us_history_boston_tea_party"
@@ -109,14 +111,19 @@ def test_the_response_example_sources_look_like_the_api_returns_them():
 
 
 def test_the_demo_check_asks_the_golden_question():
-    script = DEMO_CHECK.read_text(encoding="utf-8")
-    match = re.search(r"^ASK_PAYLOAD='(.*)'$", script, re.MULTILINE)
+    """The gate asks the questions in docs/demo/scripted_questions.yaml (#361).
 
-    assert match is not None
-    assert json.loads(match.group(1)) == {
-        "question": _case(EXAMPLE_CASE)["question"],
+    It asks with top_k 5, as the chat page and the committed evaluation runs do.
+    """
+    script = load_script(DEMO_QUESTIONS)
+    question = _case(EXAMPLE_CASE)["question"]
+
+    assert question in [entry.question for entry in script.chat]
+    assert ask_payload(question, script.subject) == {
+        "question": question,
         "subject": "us_history",
-        "top_k": 3,
+        "top_k": 5,
         "use_kg_expansion": True,
     }
-    assert TRACKED_FAILURE not in script
+    assert TRACKED_FAILURE not in DEMO_CHECK.read_text(encoding="utf-8")
+    assert TRACKED_FAILURE not in DEMO_QUESTIONS.read_text(encoding="utf-8")

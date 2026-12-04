@@ -17,8 +17,6 @@ API_KEY="${API_KEY:-}"
 
 HEALTH_JSON="/tmp/adaptive_kg_demo_health.json"
 GRAPH_JSON="/tmp/adaptive_kg_demo_graph_stats.json"
-ASK_JSON="/tmp/adaptive_kg_demo_ask.json"
-QUIZ_JSON="/tmp/adaptive_kg_demo_quiz.json"
 PROFILE_JSON="/tmp/adaptive_kg_demo_profile.json"
 STATUS_JSON="/tmp/adaptive_kg_demo_status.json"
 STATUS_PRETTY_JSON="/tmp/adaptive_kg_demo_status.pretty.json"
@@ -40,11 +38,10 @@ require_command() {
     fi
 }
 
-json_headers=(-H "Content-Type: application/json")
-# May stay empty: expand it as ${auth_headers[@]+"${auth_headers[@]}"} (bash 3.2 + set -u)
+# May stay empty: expand it as ${auth_headers[@]+"${auth_headers[@]}"} (bash 3.2 + set -u).
+# scripts/demo_content_check.py reads API_KEY from the environment itself.
 auth_headers=()
 if [ -n "$API_KEY" ]; then
-    json_headers+=(-H "X-API-Key: $API_KEY")
     auth_headers+=(-H "X-API-Key: $API_KEY")
 fi
 
@@ -109,45 +106,12 @@ if not isinstance(data.get("mastery_levels"), dict):
 PY
 pass "Protected student profile is reachable"
 
-echo "Checking KG-RAG chat endpoint..."
-ASK_PAYLOAD='{"question":"Why did colonists protest with the Boston Tea Party?","subject":"us_history","top_k":3,"use_kg_expansion":true}'
-curl -sf --max-time 120 "${json_headers[@]}" -d "$ASK_PAYLOAD" "$API_URL/api/v1/ask" > "$ASK_JSON" \
-    || fail "KG-RAG ask endpoint failed"
-poetry run python - "$ASK_JSON" <<'PY'
-import json
-import sys
-
-data = json.load(open(sys.argv[1], encoding="utf-8"))
-answer = data.get("answer") or ""
-sources = data.get("sources") or []
-expanded = data.get("expanded_concepts") or []
-if len(answer.strip()) < 40:
-    raise SystemExit("KG-RAG answer is missing or too short")
-if not sources:
-    raise SystemExit("KG-RAG answer returned no citations")
-if not expanded:
-    raise SystemExit("KG-RAG answer returned no expanded concepts")
-PY
-pass "KG-RAG chat endpoint returns answer, citations, and expanded concepts"
-
-echo "Checking quiz endpoint..."
-curl -sf --max-time 120 -X POST \
-    "${json_headers[@]}" \
-    "$API_URL/api/v1/quiz/generate?topic=American%20Revolution&num_questions=1&subject=us_history" \
-    > "$QUIZ_JSON" || fail "Quiz generation endpoint failed"
-poetry run python - "$QUIZ_JSON" <<'PY'
-import json
-import sys
-
-data = json.load(open(sys.argv[1], encoding="utf-8"))
-questions = data.get("questions") or []
-if not questions:
-    raise SystemExit("Quiz response returned no questions")
-first = questions[0]
-if not first.get("text") or not first.get("options"):
-    raise SystemExit("Quiz question is missing text or options")
-PY
-pass "Quiz endpoint returns a usable question"
+# What the scripted answers say, not only their shape (#361): every chat question, chat
+# starter and quiz topic in docs/demo/scripted_questions.yaml, with the rules listed there
+echo "Checking the scripted chat questions, chat starters and quiz topics..."
+poetry run python scripts/demo_content_check.py --api-url "$API_URL" \
+    || fail "The scripted demo content check failed (see above; the questions and rules are in docs/demo/scripted_questions.yaml)"
+pass "Scripted chat questions, chat starters and quiz topics pass the content rules"
 
 echo "Checking demo readiness endpoint..."
 curl -sf --max-time 30 "$API_URL/api/v1/demo/status" > "$STATUS_JSON" \

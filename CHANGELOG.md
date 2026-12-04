@@ -296,6 +296,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reached over a longer chain now shows the longer level. The Learning Path
   view keys steps by concept id and drops repeats, so React no longer warns
   about duplicate keys.
+- `make demo-client-check` checks what the scripted demo answers say, not only
+  their shape
+  ([#361](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/361)).
+  It passed a refusal to "What caused the American Revolution?" and a quiz
+  question that began "According to the text". The gate now asks the chat
+  questions, the US History chat starters and the quiz topics listed in
+  `docs/demo/scripted_questions.yaml`, which the demo scripts point to, and
+  `scripts/demo_content_check.py` applies the rules listed there: no refusal
+  (a refusal or hedge phrase listed there, or a sentence that the refusal
+  heuristic of `scripts/evaluate_rag.py` flags; an answer that only names the
+  context, as in "Based on the provided context, ...", passes, as in the
+  evaluation since 0.3.0, and so does a hedge in a wording that neither the
+  list nor the heuristic knows), the expected terms and
+  sections, fewer than half of the sources from "Further Reading" or review
+  questions, and quiz questions that name their topic and do not refer to "the
+  text", "the passage" or "the provided context". Each failure names the
+  question and the rule, and
+  the old shape checks stay. Chat questions are asked with top_k 5, as the
+  chat page asks them (the gate asked with top_k 3), and a rate-limited
+  request waits for `Retry-After` and is retried twice. The quiz topics are the
+  Assessment page's "The American Revolution" (the gate asked "American
+  Revolution" before) and "The Constitution". A test keeps the file's starters
+  equal to those in `frontend/lib/examples.ts`.
 - Hosted Claude 5.x models through Anthropic's OpenAI-compatible endpoint
   answered every request with HTTP 400 ("`temperature` is deprecated for this
   model"), so answers, quizzes, recommendations and graph queries all failed

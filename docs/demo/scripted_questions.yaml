@@ -1,0 +1,270 @@
+# The questions the demo scripts in this folder ask live, and what `make demo-client-check`
+# requires of their answers (#361).
+#
+# `scripts/demo_content_check.py` asks every chat question and every US History chat starter
+# below (`POST /api/v1/ask`, top_k 5 as on the chat page, KG expansion on) and generates a
+# one-question quiz for every quiz topic (`POST /api/v1/quiz/generate`). It fails when a
+# response breaks a rule here, and each failure names the question and the rule.
+#
+# Change a scripted question here and in the script that asks it in the same commit.
+# `backend/tests/test_demo_content_check.py` checks that the questions the scripts show in
+# one-line ```text blocks are the chat questions here, that the topics they name with "Use
+# `...`" or "quiz for `...`" are the quiz topics here, and that the chat starters match
+# `frontend/lib/examples.ts`. Questions elsewhere, such as the curl examples in DEMO_PLAN.md,
+# are not checked.
+#
+# Matching ignores case and runs of whitespace, and works on whole words: "tax" matches "Tax"
+# but not "taxes", so list every form you accept.
+
+version: 1
+subject: us_history
+
+# Chat questions. Each answer must pass the shape checks (at least 40 characters, a source,
+# an expanded concept), use none of the refusal phrases, contain every `all_of` term and at
+# least one `any_of` term, cite a source from one of the `expected_sections` (when given) and
+# have fewer than half of its sources from "Further Reading" or a review block.
+chat:
+  # The question in CLIENT_DEMO_30MIN.md, DEMO_5MIN.md, DEMO_PLAYBOOK.md and DEMO_PLAN.md. No
+  # committed evaluation run asked it, so no section is required yet. The `any_of` terms
+  # include the forms the book's section uses (data/raw/us_history/m50023.md: "non-importation",
+  # "protesters", "protesting", "boycotting").
+  - question: "What was the Stamp Act and how did it lead to colonial resistance?"
+    expected_terms:
+      all_of: ["Stamp Act"]
+      any_of:
+        - "representation"
+        - "Stamp Act Congress"
+        - "Sons of Liberty"
+        - "Daughters of Liberty"
+        - "boycott"
+        - "boycotts"
+        - "boycotted"
+        - "boycotting"
+        - "non-importation"
+        - "nonimportation"
+        - "protest"
+        - "protests"
+        - "protested"
+        - "protesting"
+        - "protesters"
+        - "riot"
+        - "riots"
+
+  # The follow-up in CLIENT_DEMO_30MIN.md and DEMO_PLAYBOOK.md, and a chat starter. Every
+  # committed KG answer to it (docs/evals/history) names the Tea Act and one of the `any_of`
+  # terms, and every committed KG run cites this section among its five sources (top_k 5, as
+  # the gate asks). Replayed at top_k 3, the one committed retrieval trace of this question
+  # drops it (see the tests).
+  - question: "Why did colonists protest with the Boston Tea Party?"
+    expected_terms:
+      all_of: ["Tea Act"]
+      any_of:
+        - "tax"
+        - "taxes"
+        - "taxed"
+        - "taxation"
+        - "monopoly"
+        - "East India Company"
+        - "Parliament"
+        - "parliamentary"
+    expected_sections:
+      - "The Destruction of the Tea and the Coercive Acts"
+
+# The US History chat starters, in the order of `CHAT_EXAMPLES.us_history` in
+# frontend/lib/examples.ts. Each answer must use none of the refusal phrases (#340).
+chat_starters:
+  - "Why was the Spanish-American War significant for U.S. foreign policy?"
+  - "Why did colonists protest with the Boston Tea Party?"
+  - "What was the Harlem Renaissance and why was it important?"
+  - "What did Manifest Destiny mean and how did it shape westward expansion?"
+
+# Quiz topics, as the Assessment page offers them (CLIENT_DEMO_30MIN.md, DEMO_PLAYBOOK.md and
+# DEMO_5MIN.md). Each generated question must pass the shape checks (text and options), name
+# the topic or one of its `accepted_terms` in its text or in an option, and use none of the
+# unseen-text phrases in its text, options or explanation. The accepted terms are chosen from
+# the book's chapters on the period, not read from the graph.
+quiz:
+  - topic: "The American Revolution"
+    accepted_terms:
+      - "American Revolution"
+      - "the Revolution"
+      - "Revolutionary"
+      - "War for Independence"
+      - "Declaration of Independence"
+      - "Continental Congress"
+      - "Continental Army"
+      - "Patriot"
+      - "Patriots"
+      - "Loyalist"
+      - "Loyalists"
+      - "Sugar Act"
+      - "Stamp Act"
+      - "Quartering Act"
+      - "Declaratory Act"
+      - "Townshend Acts"
+      - "Tea Act"
+      - "Coercive Acts"
+      - "Intolerable Acts"
+      - "Boston Massacre"
+      - "Boston Tea Party"
+      - "Sons of Liberty"
+      - "Daughters of Liberty"
+      - "taxation without representation"
+      - "Common Sense"
+      - "Thomas Paine"
+      - "Lexington"
+      - "Concord"
+      - "Bunker Hill"
+      - "Saratoga"
+      - "Yorktown"
+      - "George Washington"
+      - "George III"
+      - "Parliament"
+      - "colonists"
+  - topic: "The Constitution"
+    accepted_terms:
+      - "Constitution"
+      - "constitutional"
+      - "Articles of Confederation"
+      - "Bill of Rights"
+      - "Federalist"
+      - "Federalists"
+      - "Anti-Federalist"
+      - "Anti-Federalists"
+      - "ratification"
+      - "ratify"
+      - "ratified"
+      - "James Madison"
+      - "Alexander Hamilton"
+      - "separation of powers"
+      - "checks and balances"
+      - "federalism"
+      - "Great Compromise"
+      - "Three-Fifths Compromise"
+      - "Virginia Plan"
+      - "New Jersey Plan"
+      - "Shays"
+      - "amendment"
+      - "amendments"
+
+# A chat answer that uses one of these refuses or hedges. The first group is the refusal
+# wording that #340 ("the passages don't contain enough information", "the provided passages
+# do not explain") and #361 ("doesn't contain enough information") quote, with its other
+# forms, and common hedges. The others come from the hedges in the answers recorded in
+# docs/evals/history.
+#
+# Naming the context is not a refusal, so "the provided context", "the given context" and "the
+# provided text" are not listed on their own. The subject prompts tell the model to answer from
+# "the provided context", and good answers say "Based on the provided context, ..."; the
+# evaluation's refusal heuristic has not counted that since v0.3.0 (#202). An answer that names
+# the context still fails on a listed phrase or on the heuristic: "the provided context does
+# not mention ...", "based on the provided context, it is not possible to determine ...".
+#
+# Two recorded good answers say what the book does not claim, and the list is narrowed for
+# these two alone:
+# - "it does not provide a one-sided view of imperialism": "does not provide" is listed only
+#   with the words that name what is missing: "details", and those of the recorded hedges ("a
+#   clear", "any", "specific" and the others below). So a hedge in another form passes, such
+#   as "it does not provide a thorough account of ..." or "it doesn't provide ...".
+# - "the textbook does not suggest that budget deficits are always harmful": "textbook does
+#   not" is not listed. Every other recorded sentence with it fails on another phrase or on the
+#   heuristic ("the textbook does not mention ...").
+# The same claim about the text, the context or the passage still fails: "the text does not
+# suggest that ..." on "text does not", and the recorded "the provided context does not support
+# the claim that markets always work perfectly" on "context does not" and on the heuristic.
+#
+# Quiz text is different: a learner never sees the context, so the unseen-text phrases below
+# include it.
+#
+# The check also fails a chat answer with a sentence that the refusal heuristic of
+# `scripts/evaluate_rag.py` flags (`_looks_like_refusal`). It catches other wordings, such as
+# "I cannot answer this question based on the passages provided".
+refusal_phrases:
+  # #340, #361 and common hedges
+  - "doesn't contain enough information"
+  - "does not contain enough information"
+  - "don't contain enough information"
+  - "do not contain enough information"
+  - "not enough information"
+  - "passages don't"
+  - "passages do not"
+  - "passage doesn't"
+  - "I don't have enough"
+  - "I do not have enough"
+  # "does not provide" with what is missing (see above): "details", and the forms of the
+  # recorded hedges
+  - "does not provide details"
+  - "does not provide information"
+  - "does not provide specific"
+  - "does not provide more specific"
+  - "does not provide explicit"
+  - "does not provide further"
+  - "does not provide enough"
+  - "does not provide any"
+  - "does not provide a clear"
+  - "does not provide a comprehensive"
+  - "does not provide a detailed"
+  - "does not provide a more detailed"
+  - "does not provide a specific"
+  - "does not provide a direct"
+  - "does not provide the exact"
+  - "does not provide the specific"
+  - "does not provide personal tax"
+  # Recorded in docs/evals/history, with contracted forms
+  - "context does not"
+  - "context doesn't"
+  - "context provided does not"
+  - "text does not"
+  - "text doesn't"
+  - "passage does not"
+  - "does not directly answer"
+  - "does not directly address"
+  - "there is no mention"
+  - "not explicitly defined in the provided context"
+  - "not explicitly stated"
+  - "is not fully addressed"
+  - "not possible to determine"
+  - "no answer to be found"
+  - "would not be based on the provided context"
+  - "unable to provide"
+  - "broader historical knowledge"
+
+# A quiz question, option or explanation that uses one of these refers to a text the student
+# never sees (#349). A phrase followed by "of" does not count: "the passage of the Stamp Act",
+# "the text of the Constitution" and "the source of the conflict" are about the subject. Whole
+# words only, so list the plural and each "provided" or "given" form.
+unseen_text_phrases:
+  - "the text"
+  - "the passage"
+  - "the passages"
+  - "the excerpt"
+  - "the excerpts"
+  - "the author"
+  - "the chapter"
+  - "the context"
+  - "the textbook"
+  - "the source passage"
+  - "the source"
+  - "the provided text"
+  - "the provided passages"
+  - "the provided context"
+  - "the given text"
+  - "the given passages"
+  - "the given context"
+  - "this passage"
+  - "this text"
+  - "this excerpt"
+  - "these passages"
+  - "these excerpts"
+
+# A chat source whose 200-character preview has one of these headings on a line of its own is
+# a review block (questions, problems or a reference list), not teaching text. A source from a
+# "Further Reading" section counts too (`is_reference_section` in backend/app/rag/retriever.py).
+# Summaries and glossaries restate the section, so their headings do not count. A preview that
+# starts after the heading is not recognised.
+review_headings:
+  - "Review Questions"
+  - "Critical Thinking Questions"
+  - "Self-Check Questions"
+  - "Problems"
+  - "References"

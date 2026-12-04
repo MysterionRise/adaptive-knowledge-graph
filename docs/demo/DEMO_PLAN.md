@@ -77,6 +77,9 @@ colonial resistance?"
 > ([#340](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/340)).
 > Do not ask it live.
 
+`make demo-client-check` asks the recommended question and checks what the
+answer says ([scripted_questions.yaml](scripted_questions.yaml)).
+
 What happens behind the scenes:
 
 1. Concept extraction identifies key terms in the question.
