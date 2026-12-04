@@ -16,6 +16,7 @@ from backend.app.api.validators import (
     StudentId,
     SubjectParam,
     TopicStr,
+    ensure_letters_or_digits,
     ensure_no_markup,
     ensure_subject_exists,
     error_responses,
@@ -113,9 +114,12 @@ async def generate_quiz(
         num_questions: Number of questions to generate
         subject: Subject ID (e.g., 'us_history', 'biology'). Defaults to the default subject.
 
-    Errors: 404 unknown subject or no content for the topic, 502 the LLM returned an
-    invalid quiz, 503 the LLM service is unavailable.
+    Errors: 404 unknown subject, or no retrieved passage is about the topic (it does not
+    contain enough of the topic's words, see QUIZ_TOPIC_MIN_TERM_COVERAGE); 422 a topic that
+    is blank, holds markup or has no letter or digit; 502 the LLM returned an invalid quiz;
+    503 the LLM service is unavailable.
     """
+    ensure_letters_or_digits(topic, field="topic", location="query")
     ensure_no_markup(topic, field="topic", location="query")
     with _quiz_generation_errors("Quiz generation"):
         generator = get_quiz_generator(subject_id=subject)
@@ -159,6 +163,7 @@ async def generate_adaptive_quiz(
 
     Errors: 401 missing or invalid API key; otherwise the same as /quiz/generate.
     """
+    ensure_letters_or_digits(topic, field="topic", location="query")
     ensure_no_markup(topic, field="topic", location="query")
     with _quiz_generation_errors("Adaptive quiz generation"):
         # Get student's mastery and target difficulty

@@ -179,6 +179,21 @@ def test_concept_validation_is_opt_in(monkeypatch):
     assert "opt-in" in description.lower()
 
 
+def test_quiz_topic_coverage_defaults_to_three_quarters(monkeypatch):
+    monkeypatch.delenv("QUIZ_TOPIC_MIN_TERM_COVERAGE", raising=False)
+    assert Settings(_env_file=None).quiz_topic_min_term_coverage == 0.75
+
+    monkeypatch.setenv("QUIZ_TOPIC_MIN_TERM_COVERAGE", "1.0")
+    assert Settings(_env_file=None).quiz_topic_min_term_coverage == 1.0
+
+
+@pytest.mark.parametrize("coverage", [0.0, -0.5, 1.5])
+def test_quiz_topic_coverage_must_be_a_share(coverage):
+    """A share of the topic's words: more than 0, at most 1 (above 1 no chunk could pass)."""
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, quiz_topic_min_term_coverage=coverage)
+
+
 def test_subjects_config_found_from_another_working_directory(tmp_path, monkeypatch):
     """The __file__-relative fallback finds config/subjects.yaml at the repository root."""
     from backend.app.core import subjects

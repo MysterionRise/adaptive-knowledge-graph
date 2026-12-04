@@ -220,6 +220,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The `picomatch` advisory GHSA-fc5q-39xc-vjpf was withdrawn on 18 November,
   so its entry is gone. The advisory job in CI failed on `main` because of
   these.
+- The navigation works on phones and small tablets
+  ([#359](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/359)).
+  On phones the links had no room (0 px wide up to about 440 px), and every page
+  scrolled sideways. Below 768 px a menu button now opens the links and the
+  subject picker. Escape and a click on a link in the menu close it and return
+  focus to the button. A click or focus outside the navigation, Back and Forward
+  close it too. With the subject list open in the menu, one click outside closes
+  both and reaches what it was on. When Back, Forward or a change of window
+  width hides the element that has focus, focus moves to the menu button or to
+  the links in the bar. An open subject list closes when the menu or a narrower
+  window hides it. From 420 px the bar also names the current page. When the
+  subjects fail to load, a warning next to the menu button says so (in words
+  from 640 px), and the menu offers Retry. From about 1000 px the bar looks as
+  before once the subjects have loaded. Between 768 px and that width the list
+  scrolls sideways: when a page opens, it scrolls to show that page's link, and
+  a scroll made by the user is kept until the next page. The chat's question
+  box can shrink too, so no page scrolls sideways at 320 to 390 px.
 - Graph builder quality
   ([#213](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/213)):
   - **Numbered names.** YAKE never ends a keyword with "I" or "II", so both
@@ -239,6 +256,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   On the seeded books, US History swaps "World War" and "Townshend" for "World
   War I" and "World War II"; Economics keeps the same 200 concepts. Four
   pending golden cases cover the world wars, the end of the Cold War and GDP.
+- Learning paths, `/concepts/{c}/prerequisites` and `/concepts/{c}/dependents`
+  listed a concept once for each path length that reached it
+  ([#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351)).
+  "Monetary Policy" at depth 5 gave 15 entries for 9 concepts. Each concept now
+  comes back once, at its longest distance within the depth limit, and
+  `total_concepts` counts distinct concepts. A direct prerequisite that is also
+  reached over a longer chain now shows the longer level. The Learning Path
+  view keys steps by concept id and drops repeats, so React no longer warns
+  about duplicate keys.
 - Hosted Claude 5.x models through Anthropic's OpenAI-compatible endpoint
   answered every request with HTTP 400 ("`temperature` is deprecated for this
   model"), so answers, quizzes, recommendations and graph queries all failed
@@ -249,39 +275,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`deepmerge`, `glob`, `minimatch`) have no fix the tooling can use and are
   allowlisted in `frontend/osv-scanner.toml` until 2027-01-31
   ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)).
-- The `braces` entry is gone from `frontend/osv-scanner.toml`
-  ([#166](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/166)).
-  GitHub withdrew GHSA-vfj7-8cjw-p6xm on 23 October 2026 as not practically
-  exploitable, so osv-scanner no longer reports it for `braces` 3.0.3 and
-  listed the entry as an unused ignore. `SECURITY.md` no longer names it as an
-  accepted risk.
-- The frontend allowlist follows the advisories again
-  ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)).
-  osv-scanner no longer reports GHSA-gcqx-w48m-w2h4 for `deepmerge` 4.3.1 and
-  listed its entry as an unused ignore, so the entry is gone. A new advisory,
-  GHSA-fc5q-39xc-vjpf, affects `picomatch` 2.3.2 and 4.0.7, which come in
-  through jest 30, tailwindcss 3 and `eslint-config-next` 16 and are not in the
-  production bundle. No fixed release exists, so it is allowlisted until
-  2027-01-31. The advisory job in CI failed on `main` because of it.
-- The chat no longer scrolls the window to a blank page after a long answer
-  ([#341](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/341)).
-  The visually hidden "Source" labels of the source chips made the page
-  taller than the viewport, and the auto-scroll moved the window along with
-  the message log. The log now contains those labels and scrolls itself, so
-  the header and the question box stay in place.
-- The US History example questions in the chat and on the Compare page are
-  ones the tutor answers
-  ([#340](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/340)).
-  The old starters got hedged or empty answers. The new ones are rehearsal
-  cases of the golden set whose expected section was retrieved in every
-  committed evaluation run, and which got a cited answer in every committed
-  run that generated answers. Both pages read them from
-  `frontend/lib/examples.ts`, and the Compare placeholder shows the subject's
-  first example. The `/ask`
-  OpenAPI example and `scripts/demo_client_check.sh` ask the Boston Tea Party
-  question, and the demo scripts no longer ask "What caused the American
-  Revolution?". That question stays in the golden set as a tracked failure
-  until the retrieval fix.
+- Logged errors no longer write the caller's `X-API-Key` to the logs
+  ([#370](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/370)).
+  Tracebacks showed the value of every variable on each line, request headers
+  included, on standard output, in `logs/error.log` and, with `DEBUG=true`, in
+  `logs/debug.log`. They now show the code lines only, also in debug mode, and
+  the frames above the one that caught the error appear only with
+  `DEBUG=true`. `LOGURU_DIAGNOSE` and `LOGURU_BACKTRACE` no longer change this.
+  A test checks that a rejected key stays out of the logs too.
 - KG expansion no longer waits as long as Neo4j does
   ([#352](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/352)).
   The Neo4j driver had no timeouts, so with Neo4j paused, a request waited
@@ -303,6 +304,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request reports `failed`. So `scripts/evaluate_rag.py` now warms each
   subject with unscored `/api/v1/retrieve` requests before its cases, and
   the report lists them under `warmup`.
+- The `braces` entry is gone from `frontend/osv-scanner.toml`
+  ([#166](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/166)).
+  GitHub withdrew GHSA-vfj7-8cjw-p6xm on 23 October 2026 as not practically
+  exploitable, so osv-scanner no longer reports it for `braces` 3.0.3 and
+  listed the entry as an unused ignore. `SECURITY.md` no longer names it as an
+  accepted risk.
+- The frontend allowlist follows the advisories again
+  ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)).
+  osv-scanner no longer reports GHSA-gcqx-w48m-w2h4 for `deepmerge` 4.3.1 and
+  listed its entry as an unused ignore, so the entry is gone. A new advisory,
+  GHSA-fc5q-39xc-vjpf, affects `picomatch` 2.3.2 and 4.0.7, which come in
+  through jest 30, tailwindcss 3 and `eslint-config-next` 16 and are not in the
+  production bundle. No fixed release exists, so it is allowlisted until
+  2027-01-31. The advisory job in CI failed on `main` because of it.
+- Quizzes are tied to their topic, their answer key is no longer guessable,
+  and their questions no longer refer to a text the student never sees
+  ([#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347),
+  [#348](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/348),
+  [#349](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/349)):
+  - **Topic.** The prompt names the topic and asks for questions about it. Of
+    10 retrieved chunks, the quiz uses the highest-ranked one that contains
+    the topic's words (`QUIZ_TOPIC_MIN_TERM_COVERAGE`, default 0.75, so a
+    topic of up to three words needs all of them). When none does, both quiz
+    routes answer the documented 404: "banana" no longer gets a quiz on
+    Hiroshima, nor "Laffer Curve" one on indifference curves. A topic without
+    a letter or a digit, such as two zero-width spaces, gets 422.
+  - **Answer key.** The options are shuffled on the server, with the
+    operating system's random source, and the correct answer's id moves with
+    its text, so each position is correct about a quarter of the time. The prompt example no longer puts the key on "b".
+    An LLM reply with duplicate option ids is an invalid reply (502).
+  - **Wording.** The prompt says the student never sees the source passage
+    or option letters, and forbids "the text", "the passage", "according to
+    the context" and similar phrases, and references to an option by letter
+    or position, in questions and explanations. The difficulty bands now say
+    "the source passage" instead of "the text". Options such as "All of the
+    above" are forbidden too, as the shuffle would move them.
+- The chat no longer scrolls the window to a blank page after a long answer
+  ([#341](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/341)).
+  The visually hidden "Source" labels of the source chips made the page
+  taller than the viewport, and the auto-scroll moved the window along with
+  the message log. The log now contains those labels and scrolls itself, so
+  the header and the question box stay in place.
+- The US History example questions in the chat and on the Compare page are
+  ones the tutor answers
+  ([#340](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/340)).
+  The old starters got hedged or empty answers. The new ones are rehearsal
+  cases of the golden set whose expected section was retrieved in every
+  committed evaluation run, and which got a cited answer in every committed
+  run that generated answers. Both pages read them from
+  `frontend/lib/examples.ts`, and the Compare placeholder shows the subject's
+  first example. The `/ask`
+  OpenAPI example and `scripts/demo_client_check.sh` ask the Boston Tea Party
+  question, and the demo scripts no longer ask "What caused the American
+  Revolution?". That question stays in the golden set as a tracked failure
+  until the retrieval fix.
 
 ## [0.3.0] - 2026-10-29
 

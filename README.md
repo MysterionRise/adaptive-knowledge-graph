@@ -340,6 +340,7 @@ need:
 | `STUDENT_BKT_ENABLED` | `true` | BKT mastery updates; `false` switches to a simple linear update. |
 | `STUDENT_PROFILES_DB` | `data/processed/student_profiles.sqlite3` | SQLite file for learner profiles. |
 | `STUDENT_VALIDATE_CONCEPTS` | `false` | Rejects mastery updates for concepts that are not in the subject's knowledge graph. |
+| `QUIZ_TOPIC_MIN_TERM_COVERAGE` | `0.75` | Share of a quiz topic's content words (articles, conjunctions, prepositions, question words and auxiliaries left out) that a retrieved passage must contain, in its text, section or module title, to be used for the quiz; rounded up, so a topic of up to three words needs all of them. When no retrieved passage passes, the quiz routes answer 404. |
 | `RATE_LIMIT_*` | see below | Per-client limits. `RATE_LIMIT_DEFAULT` (`100/minute`) applies to every endpoint except the health checks, per client and endpoint, and is counted before authentication; separate several limits with `;`, for example `100/minute;1000/hour`. Stricter route limits: `RATE_LIMIT_ASK` (`10/minute`), `RATE_LIMIT_QUIZ` (`5/minute`), `RATE_LIMIT_GRAPH` (`30/minute`), `RATE_LIMIT_GRAPH_QUERY` (`10/minute`), `RATE_LIMIT_STUDENT_WRITE` (`30/minute`) and `RATE_LIMIT_RECOMMENDATIONS` (`10/minute`). |
 
 To run in production mode, generate a key and start the API without auto-reload,
