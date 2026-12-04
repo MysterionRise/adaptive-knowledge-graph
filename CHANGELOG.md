@@ -303,7 +303,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seconds on a local container, and 5.5 seconds on a busy host, where that
   request reports `failed`. So `scripts/evaluate_rag.py` now warms each
   subject with unscored `/api/v1/retrieve` requests before its cases, and
-  the report lists them under `warmup`.
+  the report lists them under `warmup`. The deadline is recorded with the
+  retrieval settings in `/api/v1/demo/provenance` and so in each report.
 - The `braces` entry is gone from `frontend/osv-scanner.toml`
   ([#166](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/166)).
   GitHub withdrew GHSA-vfj7-8cjw-p6xm on 23 October 2026 as not practically

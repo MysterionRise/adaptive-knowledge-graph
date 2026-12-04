@@ -194,7 +194,10 @@ seconds and asks the same question again. After `empty` (no concept
 recognised, so no lookup ran) it asks the subject's next question. It stops
 after four requests per subject, and at once on an error or `disabled`. The
 report lists these requests under `warmup`, and the Markdown report on one
-line. They are not scored and do not count for validity.
+line. They are not scored and do not count for validity. The deadline the
+run had is recorded with the server's retrieval settings in the report's
+provenance (`rag_kg_expansion_timeout_seconds`), since a longer deadline
+turns some `failed` lookups into `ok`.
 
 ## Comparing runs
 

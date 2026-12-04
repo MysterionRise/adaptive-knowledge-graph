@@ -324,6 +324,13 @@ class TestProvenanceEndpoint:
             for s in data["subjects"]
         )
 
+    def test_reports_the_kg_expansion_deadline(self, client, monkeypatch):
+        # A raised deadline (to ride out a cold Neo4j) changes which cases report "failed",
+        # so a report must say which deadline its run had (#352)
+        monkeypatch.setattr(settings, "rag_kg_expansion_timeout_seconds", 7.5)
+        retrieval = self._get(client).json()["retrieval"]
+        assert retrieval["rag_kg_expansion_timeout_seconds"] == 7.5
+
     def test_requires_the_api_key_when_one_is_configured(
         self, production_client, production_settings
     ):
