@@ -758,6 +758,32 @@ describe('NavBar', () => {
       expect(list().scrollLeft).toBe(270);
     });
 
+    it('keeps a scroll the user made while the list fits for a while', () => {
+      mockPathname = '/about';
+      boxes.set('list', { left: 250, right: 650 });
+      boxes.set('About', { left: 860, right: 920 });
+      render(<NavBar />);
+      expect(list().scrollLeft).toBe(270);
+
+      // The user scrolls back to the start of the list
+      list().scrollLeft = 0;
+      boxes.set('About', { left: 590, right: 650 });
+      fireEvent.scroll(list());
+
+      // A wider window: the list fits, so its scroll is 0 whoever made it
+      listWidths = { scrollWidth: 700, clientWidth: 700 };
+      boxes.set('list', { left: 250, right: 950 });
+      resize(list());
+      expect(list().scrollLeft).toBe(0);
+
+      // Narrower again: the scroll stays where the user left it
+      listWidths = { scrollWidth: 700, clientWidth: 400 };
+      boxes.set('list', { left: 250, right: 650 });
+      boxes.set('About', { left: 860, right: 920 });
+      resize(list());
+      expect(list().scrollLeft).toBe(0);
+    });
+
     it('leaves a list that fits alone', () => {
       mockPathname = '/about';
       listWidths = { scrollWidth: 400, clientWidth: 400 };

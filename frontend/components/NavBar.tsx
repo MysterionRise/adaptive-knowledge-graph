@@ -189,8 +189,18 @@ export default function NavBar() {
       }
       revealActiveLink();
     });
+    // A scroll the code did not make ends the reveal for this page. The observer sees a
+    // narrower or wider list first, so a scroll the browser lowers is taken in by then; this
+    // catches a user scroll that a later resize would hide (a list that fits has no scroll).
+    const handleScroll = () => {
+      if (Math.abs(list.scrollLeft - revealedAt) > 1) observer.disconnect();
+    };
+    list.addEventListener('scroll', handleScroll);
     observer.observe(list);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      list.removeEventListener('scroll', handleScroll);
+    };
   }, [pathname]);
 
   return (

@@ -270,7 +270,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   window hides it. From 420 px the bar also names the current page. When the
   subjects fail to load, a warning next to the menu button says so (in words
   from 640 px), and the menu offers Retry. From about 1000 px the bar looks as
-  before. Between 768 px and that width the list scrolls sideways: when a page
+  before once the subjects have loaded. Between 768 px and that width the list scrolls sideways: when a page
   opens, it scrolls to show that page's link, and a scroll made by the user is
   kept until the next page. The chat's question box can shrink too, so no page
   scrolls sideways at 320 to 390 px.
