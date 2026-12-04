@@ -191,6 +191,22 @@ describe('SubjectPicker Component', () => {
 
       expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     });
+
+    it('aligns the listbox to the right edge of the button by default', async () => {
+      await renderPicker();
+      fireEvent.click(trigger());
+
+      expect(screen.getByRole('listbox')).toHaveClass('right-0');
+    });
+
+    it('places the listbox with the given classes', async () => {
+      render(<SubjectPicker listboxClassName="left-0 md:left-auto md:right-0" />);
+      fireEvent.click(await screen.findByRole('button', { name: /Subject:/ }));
+
+      const listbox = screen.getByRole('listbox');
+      expect(listbox).toHaveClass('left-0', 'md:left-auto', 'md:right-0');
+      expect(listbox.classList).not.toContain('right-0');
+    });
   });
 
   describe('Keyboard', () => {
@@ -297,6 +313,114 @@ describe('SubjectPicker Component', () => {
 
       expect(await screen.findByRole('button', { name: /Subject:/ })).toBeInTheDocument();
       expect(mockGetSubjects).toHaveBeenCalledTimes(2);
+    });
+
+    it('reports the failure, and its end after a retry', async () => {
+      mockGetSubjects
+        .mockRejectedValueOnce(new ApiError('network', 'Could not reach the API at http://localhost:8000.'))
+        .mockResolvedValueOnce(mockSubjects);
+      const onLoadFailedChange = jest.fn();
+
+      render(<SubjectPicker onLoadFailedChange={onLoadFailedChange} />);
+      // Not while the subjects load
+      expect(onLoadFailedChange).not.toHaveBeenCalledWith(true);
+
+      await screen.findByRole('alert');
+      expect(onLoadFailedChange).toHaveBeenLastCalledWith(true);
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      });
+      await screen.findByRole('button', { name: /Subject:/ });
+      expect(onLoadFailedChange).toHaveBeenLastCalledWith(false);
+    });
+  });
+
+  describe('Closing without the backdrop', () => {
+    // Callbacks of the ResizeObservers that watch an element, by element
+    const observed = new Map<Element, () => void>();
+    const originalResizeObserver = window.ResizeObserver;
+    // Elements that the test lays out (jsdom gives no element a box)
+    let shown: Element[];
+
+    beforeEach(() => {
+      observed.clear();
+      shown = [];
+      window.ResizeObserver = class {
+        constructor(private readonly callback: () => void) {}
+        observe(element: Element) {
+          observed.set(element, this.callback);
+        }
+        unobserve() {}
+        disconnect() {
+          for (const [element, callback] of observed) {
+            if (callback === this.callback) observed.delete(element);
+          }
+        }
+      } as unknown as typeof ResizeObserver;
+      jest.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
+        return (shown.includes(this) ? [new DOMRect(0, 0, 10, 10)] : []) as unknown as DOMRectList;
+      });
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      window.ResizeObserver = originalResizeObserver;
+    });
+
+    const backdrop = () => document.querySelector('.fixed.inset-0') as Element;
+
+    async function renderWithOutside(props: { backdropClassName?: string } = {}) {
+      render(
+        <>
+          <SubjectPicker {...props} />
+          <button type="button">Outside</button>
+        </>
+      );
+      await screen.findByRole('button', { name: /Subject:/ });
+      shown.push(trigger());
+      fireEvent.click(trigger());
+      expect(screen.getByRole('listbox')).toBeInTheDocument();
+    }
+
+    it('closes on a press outside where the backdrop is hidden, leaving focus alone', async () => {
+      await renderWithOutside({ backdropClassName: 'hidden md:block' });
+      expect(backdrop()).toHaveClass('fixed', 'inset-0', 'hidden', 'md:block');
+      const outside = screen.getByRole('button', { name: 'Outside' });
+
+      fireEvent.pointerDown(option(/Economics/));
+      fireEvent.pointerDown(trigger());
+      expect(screen.getByRole('listbox')).toBeInTheDocument();
+
+      fireEvent.pointerDown(outside);
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      expect(trigger()).not.toHaveFocus();
+      expect(useAppStore.getState().currentSubject).toBe('us_history');
+    });
+
+    it('leaves a press outside to the backdrop where it is shown', async () => {
+      await renderWithOutside();
+      shown.push(backdrop());
+
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Outside' }));
+
+      expect(screen.getByRole('listbox')).toBeInTheDocument();
+    });
+
+    it('closes when the picker is hidden (a menu that closes, or a narrower window)', async () => {
+      await renderWithOutside();
+      const resize = () => act(() => observed.get(trigger())?.());
+
+      // Still shown: e.g. the window got wider
+      resize();
+      expect(screen.getByRole('listbox')).toBeInTheDocument();
+
+      shown = [];
+      resize();
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+      expect(trigger()).not.toHaveFocus();
+      expect(observed.size).toBe(0);
     });
   });
 });
