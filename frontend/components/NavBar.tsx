@@ -168,10 +168,12 @@ export default function NavBar() {
       if (link && list.scrollWidth > list.clientWidth) {
         const listBox = list.getBoundingClientRect();
         const linkBox = link.getBoundingClientRect();
+        // Whole pixels, rounded so that the link ends up inside: the browser rounds a fractional
+        // scroll position, and rounding the wrong way leaves part of a pixel of the link cut off
         if (linkBox.left < listBox.left) {
-          list.scrollLeft -= listBox.left - linkBox.left;
+          list.scrollLeft = Math.floor(list.scrollLeft - (listBox.left - linkBox.left));
         } else if (linkBox.right > listBox.right) {
-          list.scrollLeft += linkBox.right - listBox.right;
+          list.scrollLeft = Math.ceil(list.scrollLeft + (linkBox.right - listBox.right));
         }
       }
       revealedAt = list.scrollLeft;
@@ -260,10 +262,12 @@ export default function NavBar() {
             isOpen ? 'block' : 'hidden'
           } absolute inset-x-0 top-full z-30 border-t border-gray-800 bg-gray-900 px-4 pb-4 pt-2 shadow-lg sm:px-6 md:contents`}
         >
-          {/* The list scrolls on narrow screens; the container must not clip the picker's listbox */}
+          {/* The list scrolls on narrow screens; the container must not clip the picker's listbox.
+              The padding at the end lets it scroll past the last link: the browser rounds the
+              scroll range to whole pixels, which could leave part of a pixel of that link out. */}
           <ul
             ref={listRef}
-            className="flex flex-col gap-1 md:min-w-0 md:flex-1 md:flex-row md:items-center md:overflow-x-auto"
+            className="flex flex-col gap-1 md:min-w-0 md:flex-1 md:flex-row md:items-center md:overflow-x-auto md:pr-1"
           >
             {NAV_LINKS.map(({ href, label }) => {
               const active = isActive(pathname, href);

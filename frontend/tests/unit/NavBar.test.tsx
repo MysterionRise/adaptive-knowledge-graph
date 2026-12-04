@@ -662,6 +662,21 @@ describe('NavBar', () => {
       expect(list().scrollLeft).toBe(270);
     });
 
+    it('scrolls whole pixels that show all of the link', () => {
+      mockPathname = '/about';
+      boxes.set('list', { left: 250.5, right: 650.5 });
+      boxes.set('About', { left: 860.25, right: 920.25 });
+      const { rerender } = render(<NavBar />);
+      // 269.75 pixels would leave part of a pixel cut off once the browser rounds it down
+      expect(list().scrollLeft).toBe(270);
+
+      mockPathname = '/graph';
+      boxes.set('Graph', { left: 100.25, right: 160.25 });
+      rerender(<NavBar />);
+      // 270 - 150.25
+      expect(list().scrollLeft).toBe(119);
+    });
+
     it('keeps the link in view when the list gets narrower', () => {
       mockPathname = '/about';
       boxes.set('list', { left: 250, right: 650 });

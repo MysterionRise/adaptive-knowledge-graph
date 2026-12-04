@@ -447,25 +447,26 @@ test.describe('Navigation bar at 900x600', () => {
       page.evaluate(
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       );
-    // The links do not fit, and the current page's link is the first
+    // The links do not fit, and the current page's link is the first. How far the list can
+    // scroll depends on the font: about 55 pixels with DejaVu Sans, 85 with Inter.
     const overflow = await list.evaluate((element) => element.scrollWidth - element.clientWidth);
-    expect(overflow).toBeGreaterThan(60);
+    expect(overflow).toBeGreaterThan(40);
     expect(await scrollLeft()).toBe(0);
 
     await list.hover();
-    await page.mouse.wheel(60, 0);
-    await expect.poll(scrollLeft).toBe(60);
+    await page.mouse.wheel(40, 0);
+    await expect.poll(scrollLeft).toBe(40);
 
     // Another subject changes the width of the picker, and so of the list
     await nav.getByRole('button', { name: 'Subject: US History' }).click();
     await page.getByRole('option', { name: /Economics/ }).click();
     await expect(nav.getByRole('button', { name: 'Subject: Economics' })).toBeVisible();
     await nextFrames();
-    expect(await scrollLeft()).toBe(60);
+    expect(await scrollLeft()).toBe(40);
     // A narrower window
     await page.setViewportSize({ width: 880, height: 600 });
     await nextFrames();
-    expect(await scrollLeft()).toBe(60);
+    expect(await scrollLeft()).toBe(40);
 
     // The next page shows its link
     await nav.getByRole('link', { name: 'About', exact: true }).click();
