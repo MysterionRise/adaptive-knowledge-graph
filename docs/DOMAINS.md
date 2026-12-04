@@ -173,8 +173,11 @@ merged, so the graph holds no two-edge cycle between two writes.
   not extract is created, and the plan says so.
 - **Approved `PREREQ` relationship.** The edge is merged with
   `provenance_source: curated`, `review_status`, `confidence`, `rule` and
-  `evidence_source`. `/api/v1/concepts/{name}/prerequisites` returns that
-  source for a direct prerequisite.
+  `evidence_source`. `/api/v1/concepts/{name}/prerequisites` returns the
+  source of each prerequisite's direct edge to the concept, at any level: a
+  direct prerequisite that a longer chain puts at level 2 or more keeps it. A
+  prerequisite that reaches the concept only over longer chains has a null
+  source.
 - **Rejected or deprecated term.** The concept is deleted with all its edges.
   Retrieval no longer expands through it, so the plan lists every removal in
   capitals (`REMOVE concept ...`). Use `--dry-run` to read the plan first.

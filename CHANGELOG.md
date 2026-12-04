@@ -154,8 +154,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     retrieval is unchanged until an entry is reviewed.
   - **Configuration and API.** A book in `config/subjects.yaml` may set `id`
     and `connector`; both have defaults, so existing entries stay valid.
-    `/api/v1/concepts/{name}/prerequisites` returns `provenance_source` for
-    each direct prerequisite.
+    `/api/v1/concepts/{name}/prerequisites` returns `provenance_source`, the
+    source of a prerequisite's direct edge to the concept. A direct
+    prerequisite that a longer chain puts at level 2 or more keeps that
+    source; a prerequisite reached only over longer chains has null.
 
 ### Changed
 

@@ -425,7 +425,7 @@ class TestLearningPathEndpoint:
                 "level": 1,
                 "provenance_source": "glossary",
             },
-            # An indirect prerequisite stands for a path, so the query returns no source
+            # A prerequisite with no direct edge to Tariff has no source
             {
                 "name": "Scarcity",
                 "importance": 0.9,
@@ -456,7 +456,7 @@ class TestLearningPathEndpoint:
         query = mock_session.run.call_args.args[0]
         # The source is read from the edge itself, and only for a one-edge path
         assert "CASE WHEN length(path) = 1" in query
-        assert "[r IN relationships(path) | r.provenance_source][0]" in query
+        assert "relationships(path)[0].provenance_source" in query
         # Computing the column is not enough: the rows above stand for what RETURN lists
         returned = query.split("RETURN", 1)[1].split("ORDER BY", 1)[0]
         assert [column.split()[-1] for column in returned.split(",\n")] == [
@@ -487,6 +487,67 @@ class TestLearningPathEndpoint:
                 "provenance_source": None,
             }
         ]
+
+    def test_prerequisites_take_the_source_of_the_direct_edge_at_any_level(self, client):
+        """A direct edge keeps its source when a longer chain sets the level (#211, #351).
+
+        Quota -> Tariff is a curated edge, and Quota -> Trade -> Tariff makes Quota's
+        level 2. Scarcity reaches Tariff only over Scarcity -> Trade -> Tariff.
+        """
+        rows = [
+            {
+                "name": "Trade",
+                "importance": 0.7,
+                "chapter": None,
+                "level": 1,
+                "provenance_source": "glossary",
+            },
+            {
+                "name": "Quota",
+                "importance": 0.8,
+                "chapter": None,
+                "level": 2,
+                "provenance_source": "curated",
+            },
+            {
+                "name": "Scarcity",
+                "importance": 0.6,
+                "chapter": None,
+                "level": 2,
+                "provenance_source": None,
+            },
+        ]
+        adapter, session = _session_adapter(rows)
+
+        with patch("backend.app.kg.neo4j_adapter.get_neo4j_adapter", return_value=adapter):
+            response = client.get(
+                "/api/v1/concepts/Tariff/prerequisites",
+                params={"subject": "economics", "depth": 3},
+            )
+
+        assert response.status_code == 200
+        listed = response.json()["prerequisites"]
+        assert [(p["name"], p["level"], p["provenance_source"]) for p in listed] == [
+            ("Trade", 1, "glossary"),
+            ("Quota", 2, "curated"),
+            ("Scarcity", 2, None),
+        ]
+        query = " ".join(session.run.call_args.args[0].split()).lower()
+        # The level is the longest distance, so a source kept only at level 1 would be
+        # lost for Quota
+        assert "level = 1" not in query
+        # The source is collected from the one-edge paths (the direct edges) inside the
+        # grouping, so it does not depend on the level. A concept with no direct edge has
+        # no one-edge path, so its source is null.
+        assert (
+            "with prereq, max(length(path)) as level, "
+            "head(collect(case when length(path) = 1 "
+            "then relationships(path)[0].provenance_source end)) as provenance_source "
+            "where prereq is not null return " in query
+        )
+        returned = query.split(" return ", 1)[1].split(" order by ", 1)[0]
+        assert returned.endswith(" level, provenance_source")
+        assert session.run.call_args.kwargs == {"name": "Tariff"}
 
     def test_get_dependents_success(self, client):
         """Test successful dependents retrieval."""
