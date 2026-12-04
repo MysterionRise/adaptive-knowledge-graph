@@ -18,6 +18,17 @@ const NAV_LINKS = [
 // From Tailwind's md breakpoint the links sit in the bar and the menu button is hidden.
 const DESKTOP_QUERY = '(min-width: 768px)';
 
+// From md up the list fades out at each side where links are scrolled out of view, so it shows
+// that it scrolls. FADE_PX is the width of a fade (1.5rem).
+const FADE_PX = 24;
+const LIST_FADES = {
+  none: '',
+  start: 'md:[mask-image:linear-gradient(to_right,transparent,black_1.5rem)]',
+  end: 'md:[mask-image:linear-gradient(to_left,transparent,black_1.5rem)]',
+  both: 'md:[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%_-_1.5rem),transparent)]',
+} as const;
+type ListFade = keyof typeof LIST_FADES;
+
 const isActive = (pathname: string, href: string) =>
   pathname === href || pathname.startsWith(`${href}/`);
 
@@ -25,7 +36,8 @@ const isActive = (pathname: string, href: string) =>
  * Site-wide navigation with the subject picker, rendered by the root layout on every page.
  *
  * Below the md breakpoint the links and the picker sit in a menu that a button opens. From md
- * up they sit in the bar, and the list scrolls sideways when it does not fit.
+ * up they sit in the bar, and the list scrolls sideways when it does not fit, with a fade at
+ * each side where links are out of view.
  */
 export default function NavBar() {
   const pathname = usePathname() ?? '';
@@ -38,6 +50,7 @@ export default function NavBar() {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const [listFade, setListFade] = useState<ListFade>('none');
 
   const activeLink = NAV_LINKS.find(({ href }) => isActive(pathname, href));
 
@@ -92,27 +105,54 @@ export default function NavBar() {
   }, [isOpen]);
 
   // From md up the list scrolls when it does not fit: keep the current page's link in view, also
-  // when the list gets narrower (a smaller window, or the subject picker once it has loaded).
+  // when the list gets narrower (a smaller window, or the subject picker once it has loaded), and
+  // the link that has keyboard focus. Both stay clear of the fades at the list's edges.
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
-    const revealActiveLink = () => {
-      const link = list.querySelector<HTMLElement>('[aria-current="page"]');
-      if (!link || list.scrollWidth <= list.clientWidth) return;
+    const revealLink = (link: Element | null) => {
+      const maxScroll = list.scrollWidth - list.clientWidth;
+      if (!link || maxScroll <= 0) return;
       const listBox = list.getBoundingClientRect();
       const linkBox = link.getBoundingClientRect();
-      if (linkBox.left < listBox.left) {
-        list.scrollLeft -= listBox.left - linkBox.left;
-      } else if (linkBox.right > listBox.right) {
-        list.scrollLeft += linkBox.right - listBox.right;
+      let target = list.scrollLeft;
+      if (linkBox.left < listBox.left + FADE_PX) {
+        target -= listBox.left + FADE_PX - linkBox.left;
+      } else if (linkBox.right > listBox.right - FADE_PX) {
+        target += linkBox.right - (listBox.right - FADE_PX);
       }
+      target = Math.min(maxScroll, Math.max(0, target));
+      if (target !== list.scrollLeft) list.scrollLeft = target;
+    };
+    const revealActiveLink = () => revealLink(list.querySelector('[aria-current="page"]'));
+    const handleFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof HTMLAnchorElement) revealLink(event.target);
+    };
+    // Fade the sides where links are out of view (1 px of slack for fractional scroll positions)
+    const updateFade = () => {
+      const maxScroll = list.scrollWidth - list.clientWidth;
+      const start = list.scrollLeft > 1;
+      const end = list.scrollLeft < maxScroll - 1;
+      setListFade(start && end ? 'both' : start ? 'start' : end ? 'end' : 'none');
     };
 
     revealActiveLink();
-    if (typeof ResizeObserver !== 'function') return;
-    const observer = new ResizeObserver(revealActiveLink);
-    observer.observe(list);
-    return () => observer.disconnect();
+    list.addEventListener('focusin', handleFocusIn);
+    list.addEventListener('scroll', updateFade, { passive: true });
+    // Also reports the list's first size, which sets the first fade
+    const observer =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(() => {
+            revealActiveLink();
+            updateFade();
+          })
+        : null;
+    observer?.observe(list);
+    return () => {
+      list.removeEventListener('focusin', handleFocusIn);
+      list.removeEventListener('scroll', updateFade);
+      observer?.disconnect();
+    };
   }, [pathname]);
 
   return (
@@ -164,7 +204,7 @@ export default function NavBar() {
           {/* The list scrolls on narrow screens; the container must not clip the picker's listbox */}
           <ul
             ref={listRef}
-            className="flex flex-col gap-1 md:min-w-0 md:flex-1 md:flex-row md:items-center md:overflow-x-auto"
+            className={`flex flex-col gap-1 md:min-w-0 md:flex-1 md:flex-row md:items-center md:overflow-x-auto ${LIST_FADES[listFade]}`}
           >
             {NAV_LINKS.map(({ href, label }) => {
               const active = isActive(pathname, href);

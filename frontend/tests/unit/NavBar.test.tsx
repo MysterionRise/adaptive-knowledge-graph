@@ -433,20 +433,31 @@ describe('NavBar', () => {
 
     const list = () => within(nav()).getAllByRole('list')[0];
 
-    it('scrolls the link of the current page into view', () => {
+    it('scrolls the link of the current page into view, clear of the fade', () => {
       mockPathname = '/about';
       boxes.set('list', { left: 250, right: 650 });
       boxes.set('About', { left: 860, right: 920 });
 
       render(<NavBar />);
 
-      expect(list().scrollLeft).toBe(270);
+      // The link's right edge ends 24 px (the fade) inside the list's right edge
+      expect(list().scrollLeft).toBe(294);
+    });
+
+    it('scrolls no further than the end of the list', () => {
+      mockPathname = '/about';
+      boxes.set('list', { left: 250, right: 650 });
+      boxes.set('About', { left: 900, right: 960 });
+
+      render(<NavBar />);
+
+      expect(list().scrollLeft).toBe(300);
     });
 
     it('keeps the link in view when the list gets narrower', () => {
       mockPathname = '/about';
       boxes.set('list', { left: 250, right: 650 });
-      boxes.set('About', { left: 590, right: 650 });
+      boxes.set('About', { left: 560, right: 620 });
       render(<NavBar />);
       expect(list().scrollLeft).toBe(0);
 
@@ -454,27 +465,46 @@ describe('NavBar', () => {
       boxes.set('list', { left: 250, right: 610 });
       resize(list());
 
-      expect(list().scrollLeft).toBe(40);
+      expect(list().scrollLeft).toBe(34);
     });
 
     it('scrolls back to a link before the visible part, on resize and on another page', () => {
-      mockPathname = '/graph';
+      mockPathname = '/comparison';
       boxes.set('list', { left: 250, right: 650 });
-      boxes.set('Graph', { left: 250, right: 310 });
+      boxes.set('Compare', { left: 450, right: 520 });
       const { rerender } = render(<NavBar />);
       expect(list().scrollLeft).toBe(0);
       list().scrollLeft = 300;
 
-      boxes.set('Graph', { left: -50, right: 10 });
+      boxes.set('Compare', { left: 100, right: 170 });
       resize(list());
+      expect(list().scrollLeft).toBe(126);
+
+      // No further back than the start of the list
+      mockPathname = '/graph';
+      boxes.set('Graph', { left: -50, right: 10 });
+      rerender(<NavBar />);
       expect(list().scrollLeft).toBe(0);
 
       mockPathname = '/about';
       boxes.set('About', { left: 700, right: 760 });
       rerender(<NavBar />);
-      expect(list().scrollLeft).toBe(110);
+      expect(list().scrollLeft).toBe(134);
       // Only the current page's observer is left
       expect(observed.size).toBe(1);
+    });
+
+    it('scrolls a link that gets keyboard focus clear of the fade', () => {
+      mockPathname = '/graph';
+      boxes.set('list', { left: 250, right: 650 });
+      boxes.set('Graph', { left: 250, right: 310 });
+      boxes.set('Assessment', { left: 600, right: 690 });
+      render(<NavBar />);
+      expect(list().scrollLeft).toBe(0);
+
+      act(() => link('Assessment').focus());
+
+      expect(list().scrollLeft).toBe(64);
     });
 
     it('leaves a list that fits alone', () => {
@@ -486,6 +516,65 @@ describe('NavBar', () => {
       render(<NavBar />);
 
       expect(list().scrollLeft).toBe(0);
+    });
+
+    describe('fades', () => {
+      const FADE_END = 'md:[mask-image:linear-gradient(to_left,transparent,black_1.5rem)]';
+      const FADE_START = 'md:[mask-image:linear-gradient(to_right,transparent,black_1.5rem)]';
+      const FADE_BOTH =
+        'md:[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%_-_1.5rem),transparent)]';
+      const fade = () =>
+        list()
+          .className.split(' ')
+          .find((name) => name.includes('mask-image'));
+      const scrollTo = (left: number) => {
+        list().scrollLeft = left;
+        fireEvent.scroll(list());
+      };
+
+      it('fades the sides where links are out of view', () => {
+        boxes.set('list', { left: 250, right: 650 });
+        render(<NavBar />);
+        expect(fade()).toBeUndefined();
+
+        // The first size report
+        resize(list());
+        expect(fade()).toBe(FADE_END);
+
+        scrollTo(150);
+        expect(fade()).toBe(FADE_BOTH);
+
+        scrollTo(300);
+        expect(fade()).toBe(FADE_START);
+
+        // A wider window: every link fits
+        listWidths = { scrollWidth: 400, clientWidth: 400 };
+        list().scrollLeft = 0;
+        resize(list());
+        expect(fade()).toBeUndefined();
+      });
+
+      it('treats a fractional position next to an end as that end', () => {
+        boxes.set('list', { left: 250, right: 650 });
+        render(<NavBar />);
+
+        scrollTo(0.5);
+        expect(fade()).toBe(FADE_END);
+
+        scrollTo(299.5);
+        expect(fade()).toBe(FADE_START);
+      });
+
+      it('follows the scroll position without ResizeObserver', () => {
+        // @ts-expect-error jsdom and old browsers have no ResizeObserver
+        window.ResizeObserver = undefined;
+        boxes.set('list', { left: 250, right: 650 });
+        render(<NavBar />);
+
+        scrollTo(150);
+
+        expect(fade()).toBe(FADE_BOTH);
+      });
     });
   });
 });

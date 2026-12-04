@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 
 const pages = [
@@ -82,6 +82,36 @@ async function openPage(page: Page, url: string, heading: string) {
       .getByRole('navigation', { name: 'Main' })
       .getByRole('button', { name: /^Subject:/, includeHidden: true })
   ).toBeAttached();
+}
+
+// Width of the fades at the edges of the list that scrolls (1.5rem)
+const FADE_PX = 24;
+
+/**
+ * From md up the list fades out at each side where links are out of view, and `link` is clear
+ * of those fades. Retried, since the fade follows scroll events.
+ */
+async function expectFadesToFollowScroll(list: Locator, link: Locator) {
+  await expect(async () => {
+    const state = await list.evaluate((element) => ({
+      scrollLeft: element.scrollLeft,
+      maxScroll: element.scrollWidth - element.clientWidth,
+      mask: getComputedStyle(element).maskImage,
+    }));
+    const start = state.scrollLeft > 1;
+    const end = state.scrollLeft < state.maxScroll - 1;
+    // A gradient from transparent at each faded side (Chromium gives the direction in degrees)
+    if (start && end) expect(state.mask).toMatch(/^linear-gradient\((90deg|to right), .*calc\(/);
+    else if (start) expect(state.mask).toMatch(/^linear-gradient\((90deg|to right), (?!.*calc\()/);
+    else if (end) expect(state.mask).toMatch(/^linear-gradient\((270deg|to left), (?!.*calc\()/);
+    else expect(state.mask).toBe('none');
+
+    const listBox = await list.boundingBox();
+    const linkBox = await link.boundingBox();
+    if (!listBox || !linkBox) throw new Error('list or link not rendered');
+    if (start) expect(linkBox.x).toBeGreaterThanOrEqual(listBox.x + FADE_PX - 1);
+    if (end) expect(linkBox.x + linkBox.width).toBeLessThanOrEqual(listBox.x + listBox.width - FADE_PX + 1);
+  }).toPass({ timeout: 5_000 });
 }
 
 const allPages = [
@@ -264,6 +294,37 @@ for (const viewport of [
       }
     });
 
+    test('shows that the list scrolls, and keeps the current page clear of the fades', async ({
+      page,
+    }) => {
+      const nav = page.getByRole('navigation', { name: 'Main' });
+      const list = nav.getByRole('list');
+
+      for (const { link, url, heading } of pages) {
+        await openPage(page, url, heading);
+        await expectFadesToFollowScroll(list, nav.getByRole('link', { name: link, exact: true }));
+      }
+      // The links do not fit at this width: some page shows each fade
+      await openPage(page, '/graph', 'Knowledge Graph Visualization');
+      await expect(list).toHaveCSS('mask-image', /^linear-gradient\((270deg|to left), /);
+      await openPage(page, '/about', 'About');
+      await expect(list).toHaveCSS('mask-image', /^linear-gradient\((90deg|to right), /);
+    });
+
+    test('keeps a link focused with the keyboard clear of the fades', async ({ page }) => {
+      await openPage(page, '/graph', 'Knowledge Graph Visualization');
+      const nav = page.getByRole('navigation', { name: 'Main' });
+      await nav.getByRole('link', { name: 'Adaptive Knowledge Graph' }).focus();
+
+      for (const { link } of pages) {
+        await page.keyboard.press('Tab');
+        const focused = nav.getByRole('link', { name: link, exact: true });
+        await expect(focused).toBeFocused();
+        await expect(focused).toBeInViewport({ ratio: 1 });
+        await expectFadesToFollowScroll(nav.getByRole('list'), focused);
+      }
+    });
+
     test('brings the current page back into view after Back', async ({ page }) => {
       await openPage(page, '/graph', 'Knowledge Graph Visualization');
       const nav = page.getByRole('navigation', { name: 'Main' });
@@ -319,6 +380,8 @@ test.describe('Navigation bar at 1280x800', () => {
     });
     await expect(nav.getByRole('button', { name: 'Menu' })).toBeHidden();
     await expect(nav.getByText(/Current page:/)).toBeHidden();
+    // Every link fits, so the list has no fade
+    await expect(nav.getByRole('list')).toHaveCSS('mask-image', 'none');
     await expectNoSidewaysScroll(page);
   });
 });
