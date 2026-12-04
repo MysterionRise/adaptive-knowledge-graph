@@ -25,6 +25,11 @@ make demo-eval
 make demo-client-check
 ```
 
+The check asks this script's questions and quiz topics and checks what the
+answers say. They are listed, with the rules, in
+[scripted_questions.yaml](scripted_questions.yaml): change a question there
+when you change it here.
+
 After the check passes, capture screenshots and a short recording with the
 [asset capture checklist](DEMO_ASSET_CAPTURE.md).
 

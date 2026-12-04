@@ -210,6 +210,21 @@ From 0.3.0, with data seeded by that release:
   accepts only `vX.Y.Z`, so the workflow no longer publishes a pre-release
   tag such as `v0.4.0-rc.1` of a tree that has the script. See
   [docs/TESTING.md](docs/TESTING.md#release-check).
+- Compare shows both answers' sources
+  ([#358](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/358)).
+  Each answer lists its sources in the order the prompt numbered them, so
+  `[n]` in the answer is the n-th source, and a source opens to show its
+  chapter and text, as in the chat. A source both answers used is marked
+  "Shared", the others "Only with KG" or "Only without KG". A line above the
+  answers gives the overlap ("4 of 5 passages shared"), the passages each
+  side had alone and both answer times, measured in the browser. Each answer
+  now shows its shared sources, answer time and model instead of "Retrieved
+  Chunks", the same number on both sides, and "Concepts Used", always 0
+  without KG.
+  `/ask`, `/ask/stream` and `/retrieve` add each source's chunk `id`, which
+  Compare matches the sources by; a source without one (window retrieval) is
+  matched by section and text. Retrieval, the prompt and the answers are
+  unchanged.
 - A policy interface with decision records
   ([#306](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/306)):
   - **Policies.** `backend/app/student/policy/` holds a policy protocol (`id`,
@@ -339,6 +354,23 @@ From 0.3.0, with data seeded by that release:
 
 ### Fixed
 
+- The navigation works on phones and small tablets
+  ([#359](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/359)).
+  On phones the links had no room (0 px wide up to about 440 px), and every page
+  scrolled sideways. Below 768 px a menu button now opens the links and the
+  subject picker. Escape and a click on a link in the menu close it and return
+  focus to the button. A click or focus outside the navigation, Back and Forward
+  close it too. With the subject list open in the menu, one click outside closes
+  both and reaches what it was on. When Back, Forward or a change of window
+  width hides the element that has focus, focus moves to the menu button or to
+  the links in the bar. An open subject list closes when the menu or a narrower
+  window hides it. From 420 px the bar also names the current page. When the
+  subjects fail to load, a warning next to the menu button says so (in words
+  from 640 px), and the menu offers Retry. From about 1000 px the bar looks as
+  before once the subjects have loaded. Between 768 px and that width the list
+  scrolls sideways: when a page opens, it scrolls to show that page's link, and
+  a scroll made by the user is kept until the next page. The chat's question
+  box can shrink too, so no page scrolls sideways at 320 to 390 px.
 - Graph builder quality
   ([#213](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/213)):
   - **Numbered names.** YAKE never ends a keyword with "I" or "II", so both
@@ -358,6 +390,22 @@ From 0.3.0, with data seeded by that release:
   On the seeded books, US History swaps "World War" and "Townshend" for "World
   War I" and "World War II"; Economics keeps the same 200 concepts. Four
   pending golden cases cover the world wars, the end of the Cold War and GDP.
+- The chat keeps its conversation across in-app navigation, "View on Graph",
+  Back and reloads
+  ([#355](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/355)).
+  Each subject's conversation is kept for the browser tab in `sessionStorage`
+  (key `akg-chat`, the last 40 messages per subject). It is restored after the
+  page's first render, and stored data that is malformed or from another
+  version is ignored. When `sessionStorage` is blocked or full, the chat keeps
+  working and a reload brings back only what could be stored. An answer cut off
+  by leaving or reloading the page while it streams shows as interrupted, with
+  Retry, which asks the same question again in the same bubble.
+  **New conversation** clears the current subject's conversation after a
+  confirmation and stops an answer that is still streaming. A question opened
+  from a link (`/chat?question=...`) is asked once and then taken out of the
+  URL, so a reload or Back to the chat no longer asks it again and adds it to
+  the conversation each time
+  ([#373](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/373)).
 - Learning paths, `/concepts/{c}/prerequisites` and `/concepts/{c}/dependents`
   listed a concept once for each path length that reached it
   ([#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351)).
@@ -367,6 +415,29 @@ From 0.3.0, with data seeded by that release:
   reached over a longer chain now shows the longer level. The Learning Path
   view keys steps by concept id and drops repeats, so React no longer warns
   about duplicate keys.
+- `make demo-client-check` checks what the scripted demo answers say, not only
+  their shape
+  ([#361](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/361)).
+  It passed a refusal to "What caused the American Revolution?" and a quiz
+  question that began "According to the text". The gate now asks the chat
+  questions, the US History chat starters and the quiz topics listed in
+  `docs/demo/scripted_questions.yaml`, which the demo scripts point to, and
+  `scripts/demo_content_check.py` applies the rules listed there: no refusal
+  (a refusal or hedge phrase listed there, or a sentence that the refusal
+  heuristic of `scripts/evaluate_rag.py` flags; an answer that only names the
+  context, as in "Based on the provided context, ...", passes, as in the
+  evaluation since 0.3.0, and so does a hedge in a wording that neither the
+  list nor the heuristic knows), the expected terms and
+  sections, fewer than half of the sources from "Further Reading" or review
+  questions, and quiz questions that name their topic and do not refer to "the
+  text", "the passage" or "the provided context". Each failure names the
+  question and the rule, and
+  the old shape checks stay. Chat questions are asked with top_k 5, as the
+  chat page asks them (the gate asked with top_k 3), and a rate-limited
+  request waits for `Retry-After` and is retried twice. The quiz topics are the
+  Assessment page's "The American Revolution" (the gate asked "American
+  Revolution" before) and "The Constitution". A test keeps the file's starters
+  equal to those in `frontend/lib/examples.ts`.
 - Hosted Claude 5.x models through Anthropic's OpenAI-compatible endpoint
   answered every request with HTTP 400 ("`temperature` is deprecated for this
   model"), so answers, quizzes, recommendations and graph queries all failed

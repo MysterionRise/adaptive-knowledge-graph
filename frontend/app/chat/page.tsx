@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { apiClient } from '@/lib/api-client';
 import { describeError, isAbortError } from '@/lib/api-errors';
 import { examplesFor } from '@/lib/examples';
@@ -15,22 +15,12 @@ import {
   AlertCircle,
   RefreshCw,
   Cpu,
+  MessageSquarePlus,
 } from 'lucide-react';
-import { useAppStore } from '@/lib/store';
+import { conversationOf, useAppStore, useChatStore, type ChatMessage } from '@/lib/store';
+import Dialog from '@/components/Dialog';
 import MarkdownContent from '@/components/MarkdownContent';
 import PageHeader from '@/components/PageHeader';
-
-interface Message {
-  id: number;
-  role: 'user' | 'assistant';
-  content: string;
-  /** Assistant messages: the question they answer (used by Retry). */
-  question?: string;
-  response?: QuestionResponse;
-  isStreaming?: boolean;
-  /** Why the answer failed. */
-  error?: string;
-}
 
 /** The page fills the viewport below the nav bar; the conversation scrolls inside it. */
 const PAGE_HEIGHT = 'h-[calc(100dvh-theme(spacing.nav))]';
@@ -62,22 +52,49 @@ function TypingIndicator() {
 }
 
 function ChatPageContent() {
+  const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const initialQuestion = searchParams.get('question');
 
-  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
   const [useKgExpansion, setUseKgExpansion] = useState(true);
+  const [confirmingNewConversation, setConfirmingNewConversation] = useState(false);
+  // Incremented to move focus to the question box once the page has re-rendered
+  const [inputFocusRequest, setInputFocusRequest] = useState(0);
   const logRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const nextMessageIdRef = useRef(0);
+  const newConversationTitleId = useId();
 
   // Zustand store for cross-page state
   const currentSubject = useAppStore((state) => state.currentSubject);
   const setLastQuery = useAppStore((state) => state.setLastQuery);
   const setHighlightedConcepts = useAppStore((state) => state.setHighlightedConcepts);
+
+  // The current subject's conversation, kept in the tab across navigation and reloads
+  const messages = useChatStore((state) => conversationOf(state.conversations, currentSubject));
+  const addExchange = useChatStore((state) => state.addExchange);
+  const updateMessage = useChatStore((state) => state.updateMessage);
+  const clearConversation = useChatStore((state) => state.clearConversation);
+
+  // Restore the conversations saved in this tab after the first render, which has to match
+  // the server-rendered page (no conversation). Conversations already in memory are kept.
+  // sessionStorage is synchronous, so the restore is done when rehydrate() returns. Until
+  // then the welcome screen waits, so that a reload does not show it before the conversation.
+  const [restored, setRestored] = useState(() => useChatStore.persist.hasHydrated());
+  useEffect(() => {
+    void useChatStore.persist.rehydrate();
+    setRestored(true);
+  }, []);
+
+  // The conversation log is a live region, where added messages are announced. A reload first
+  // renders an empty log. The restored conversation then comes in a new log element instead
+  // of being added to that one, and so does another subject's conversation: only the messages
+  // that arrive later are additions.
+  const logKey = restored ? `conversation-${currentSubject}` : 'restoring';
 
   // Abort any in-flight stream on unmount
   useEffect(() => {
@@ -86,21 +103,38 @@ function ChatPageContent() {
     };
   }, []);
 
+  // A reload or leaving the site also cancels the request, but the stream then fails as a
+  // network error (in Chromium before `pagehide` fires). Aborting it on `beforeunload` keeps
+  // the answer as interrupted, not as failed; `pagehide` covers browsers that skip
+  // `beforeunload`. Only while an answer streams: a `beforeunload` listener can keep a page
+  // out of the back/forward cache.
+  useEffect(() => {
+    if (!isLoading) return;
+    const abortStream = () => abortControllerRef.current?.abort();
+    window.addEventListener('beforeunload', abortStream);
+    window.addEventListener('pagehide', abortStream);
+    return () => {
+      window.removeEventListener('beforeunload', abortStream);
+      window.removeEventListener('pagehide', abortStream);
+    };
+  }, [isLoading]);
+
+  useEffect(() => {
+    if (inputFocusRequest > 0) inputRef.current?.focus();
+  }, [inputFocusRequest]);
+
   // Keep the newest message in view by scrolling the log itself: scrollIntoView on an end
-  // marker also scrolls the window, which left a blank page after long answers (#341)
+  // marker also scrolls the window, which left a blank page after long answers (#341). A new
+  // log element starts at the top, so a change of `logKey` scrolls too.
   useEffect(() => {
     const log = logRef.current;
     if (log) {
       log.scrollTop = log.scrollHeight;
     }
-  }, [messages, isThinking]);
+  }, [logKey, messages, isThinking]);
 
-  const updateMessage = (id: number, update: (message: Message) => Message) => {
-    setMessages((prev) => prev.map((message) => (message.id === id ? update(message) : message)));
-  };
-
-  /** Stream the answer to `question` into the assistant message `assistantId`. */
-  const streamAnswer = async (assistantId: number, question: string) => {
+  /** Stream the answer to `question` into the assistant message `assistantId` of `subject`. */
+  const streamAnswer = async (subject: string, assistantId: number, question: string) => {
     // Abort any previous stream
     abortControllerRef.current?.abort();
     const controller = new AbortController();
@@ -118,7 +152,7 @@ function ChatPageContent() {
           use_kg_expansion: useKgExpansion,
           top_k: 5,
         },
-        currentSubject,
+        subject,
         {
           onMetadata: (data) => {
             metadata = data;
@@ -133,7 +167,7 @@ function ChatPageContent() {
           },
           onToken: (token) => {
             setIsThinking(false);
-            updateMessage(assistantId, (message) => ({
+            updateMessage(subject, assistantId, (message) => ({
               ...message,
               content: message.content + token,
             }));
@@ -143,7 +177,7 @@ function ChatPageContent() {
       );
 
       // Finalize the streamed message with the full response metadata
-      updateMessage(assistantId, (message) => ({
+      updateMessage(subject, assistantId, (message) => ({
         ...message,
         isStreaming: false,
         response: {
@@ -160,12 +194,13 @@ function ChatPageContent() {
         },
       }));
     } catch (error) {
-      // A newer question or leaving the page cancelled this stream
-      if (isAbortError(error)) return;
-      updateMessage(assistantId, (message) => ({
+      // A newer question, a new conversation or leaving the page cancelled this stream: the
+      // answer keeps what arrived and is marked as interrupted, never as complete
+      const interrupted = isAbortError(error);
+      updateMessage(subject, assistantId, (message) => ({
         ...message,
         isStreaming: false,
-        error: describeError(error),
+        ...(interrupted ? { interrupted: true } : { error: describeError(error) }),
       }));
     } finally {
       if (abortControllerRef.current === controller) {
@@ -180,32 +215,49 @@ function ChatPageContent() {
     const text = question.trim();
     if (!text) return;
 
-    const userId = ++nextMessageIdRef.current;
-    const assistantId = ++nextMessageIdRef.current;
-    setMessages((prev) => [
-      ...prev,
-      { id: userId, role: 'user', content: text },
-      { id: assistantId, role: 'assistant', content: '', question: text, isStreaming: true },
-    ]);
+    const assistantId = addExchange(currentSubject, text);
     setInput('');
-    void streamAnswer(assistantId, text);
+    void streamAnswer(currentSubject, assistantId, text);
   };
 
-  const handleRetry = (message: Message) => {
+  /** Ask the answer's question again, in the same bubble: the question is not repeated. */
+  const handleRetry = (message: ChatMessage) => {
     if (!message.question || isLoading) return;
-    updateMessage(message.id, (current) => ({
+    updateMessage(currentSubject, message.id, (current) => ({
       ...current,
       content: '',
       error: undefined,
+      interrupted: undefined,
       response: undefined,
       isStreaming: true,
     }));
-    void streamAnswer(message.id, message.question);
+    void streamAnswer(currentSubject, message.id, message.question);
   };
 
-  // Ask the question from the URL (e.g. "Ask the tutor" links). Deferred to a task so that the
-  // development-mode double mount of StrictMode asks it only once.
-  const askInitialQuestion = useEffectEvent((question: string) => handleAskQuestion(question));
+  /** Clear the current subject's conversation, stopping an answer that is still streaming. */
+  const handleNewConversation = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsLoading(false);
+    setIsThinking(false);
+    clearConversation(currentSubject);
+    setConfirmingNewConversation(false);
+    // The "New conversation" button is gone with the messages, so the dialog cannot return
+    // focus to it: the question box is the next step
+    setInputFocusRequest((count) => count + 1);
+  };
+
+  // Ask the question from the URL (e.g. "Ask the tutor" links), then take it out of the URL:
+  // the conversation is kept, so a reload or Back to `?question=` would ask it again each time
+  // (#373). Other parameters stay. Deferred to a task so that the development-mode double mount
+  // of StrictMode asks it only once.
+  const askInitialQuestion = useEffectEvent((question: string) => {
+    handleAskQuestion(question);
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete('question');
+    const query = params.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  });
   useEffect(() => {
     if (!initialQuestion) return;
     const timer = setTimeout(() => askInitialQuestion(initialQuestion), 0);
@@ -221,29 +273,43 @@ function ChatPageContent() {
 
   return (
     <div className={`flex ${PAGE_HEIGHT} flex-col bg-gray-50`}>
-      {/* Header, with the KG expansion toggle: the label (and its text) names the checkbox */}
+      {/* Header, with "New conversation" once there is one, and the KG expansion toggle: the
+          label (and its text) names the checkbox */}
       <PageHeader
         title="AI Tutor Chat"
         maxWidthClassName="max-w-5xl"
         className="shrink-0"
         actions={
-          <label className="flex items-center gap-2 cursor-pointer">
-            <Network
-              className={`w-5 h-5 ${useKgExpansion ? 'text-primary-600' : 'text-gray-400'}`}
-              aria-hidden="true"
-            />
-            <input
-              type="checkbox"
-              className="sr-only peer"
-              checked={useKgExpansion}
-              onChange={(e) => setUseKgExpansion(e.target.checked)}
-            />
-            <span
-              aria-hidden="true"
-              className="relative w-11 h-6 bg-gray-200 peer-focus-visible:outline-none peer-focus-visible:ring-4 peer-focus-visible:ring-primary-300 rounded-full peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600"
-            ></span>
-            <span className="text-sm font-medium text-gray-700">KG Expansion</span>
-          </label>
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Icon only on phones, so that it fits beside the toggle */}
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setConfirmingNewConversation(true)}
+                className="relative inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white p-2 text-sm font-medium text-gray-700 hover:bg-gray-50 sm:px-3 sm:py-1.5"
+              >
+                <MessageSquarePlus className="w-4 h-4" aria-hidden="true" />
+                <span className="sr-only sm:not-sr-only">New conversation</span>
+              </button>
+            )}
+            <label className="flex items-center gap-2 cursor-pointer">
+              <Network
+                className={`w-5 h-5 ${useKgExpansion ? 'text-primary-600' : 'text-gray-400'}`}
+                aria-hidden="true"
+              />
+              <input
+                type="checkbox"
+                className="sr-only peer"
+                checked={useKgExpansion}
+                onChange={(e) => setUseKgExpansion(e.target.checked)}
+              />
+              <span
+                aria-hidden="true"
+                className="relative w-11 h-6 bg-gray-200 peer-focus-visible:outline-none peer-focus-visible:ring-4 peer-focus-visible:ring-primary-300 rounded-full peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600"
+              ></span>
+              <span className="text-sm font-medium text-gray-700">KG Expansion</span>
+            </label>
+          </div>
         }
       />
 
@@ -253,6 +319,7 @@ function ChatPageContent() {
             the absolutely positioned sr-only labels inside the log, so they cannot make the
             page taller than the viewport (#341) */}
         <div
+          key={logKey}
           ref={logRef}
           role="log"
           aria-live="polite"
@@ -260,7 +327,9 @@ function ChatPageContent() {
           aria-label="Conversation"
           className="relative flex-1 overflow-y-auto px-4 py-6 space-y-6"
         >
-          {messages.length === 0 ? (
+          {/* Nothing until the restore has run, so that a reload does not show the welcome
+              screen before the conversation, and the restored messages are not added here */}
+          {!restored ? null : messages.length === 0 ? (
             <div className="h-full flex items-center justify-center">
               <div className="text-center max-w-2xl">
                 <Network className="w-16 h-16 text-primary-600 mx-auto mb-4" aria-hidden="true" />
@@ -307,6 +376,7 @@ function ChatPageContent() {
                       response={message.response}
                       isStreaming={message.isStreaming}
                       error={message.error}
+                      interrupted={message.interrupted}
                       onRetry={message.question ? () => handleRetry(message) : undefined}
                       retryDisabled={isLoading}
                     />
@@ -327,13 +397,14 @@ function ChatPageContent() {
               Your question
             </label>
             <input
+              ref={inputRef}
               id="chat-question"
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Ask a question..."
               maxLength={500}
-              className="flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              className="min-w-0 flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
               disabled={isLoading}
             />
             <button
@@ -347,6 +418,38 @@ function ChatPageContent() {
           </form>
         </div>
       </main>
+
+      {confirmingNewConversation && (
+        <Dialog
+          labelledBy={newConversationTitleId}
+          onClose={() => setConfirmingNewConversation(false)}
+          panelClassName="w-full max-w-md rounded-lg bg-white p-6 shadow-xl"
+        >
+          <h2 id={newConversationTitleId} className="text-lg font-semibold text-gray-900">
+            Start a new conversation?
+          </h2>
+          <p className="mt-2 text-sm text-gray-600">
+            The questions and answers shown here are cleared and cannot be brought back.
+            Conversations in other subjects are kept.
+          </p>
+          <div className="mt-6 flex justify-end gap-3">
+            <button
+              type="button"
+              onClick={() => setConfirmingNewConversation(false)}
+              className="rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleNewConversation}
+              className="rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700"
+            >
+              Clear conversation
+            </button>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }
@@ -589,6 +692,7 @@ interface AssistantMessageProps {
   response?: QuestionResponse;
   isStreaming?: boolean;
   error?: string;
+  interrupted?: boolean;
   onRetry?: () => void;
   retryDisabled?: boolean;
 }
@@ -598,6 +702,7 @@ function AssistantMessage({
   response,
   isStreaming,
   error,
+  interrupted,
   onRetry,
   retryDisabled,
 }: AssistantMessageProps) {
@@ -621,6 +726,28 @@ function AssistantMessage({
               onClick={onRetry}
               disabled={retryDisabled}
               className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <RefreshCw className="w-4 h-4" aria-hidden="true" />
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Cut off before the end (the page was left or reloaded): what arrived stays, marked
+          as unfinished, never shown as a complete answer */}
+      {interrupted && (
+        <div className="flex flex-wrap items-center gap-3">
+          <AlertCircle className="w-5 h-5 text-amber-500 flex-shrink-0" aria-hidden="true" />
+          <p className="flex-1 text-sm text-amber-800">
+            This answer was interrupted before it finished.
+          </p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              disabled={retryDisabled}
+              className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-white px-3 py-1.5 text-sm font-medium text-amber-800 hover:bg-amber-50 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <RefreshCw className="w-4 h-4" aria-hidden="true" />
               Retry
