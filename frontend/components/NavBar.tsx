@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Menu, Network, X } from 'lucide-react';
@@ -18,17 +18,6 @@ const NAV_LINKS = [
 // From Tailwind's md breakpoint the links sit in the bar and the menu button is hidden.
 const DESKTOP_QUERY = '(min-width: 768px)';
 
-// From md up the list fades out at each side where links are scrolled out of view, so it shows
-// that it scrolls. FADE_PX is the width of a fade (1.5rem).
-const FADE_PX = 24;
-const LIST_FADES = {
-  none: '',
-  start: 'md:[mask-image:linear-gradient(to_right,transparent,black_1.5rem)]',
-  end: 'md:[mask-image:linear-gradient(to_left,transparent,black_1.5rem)]',
-  both: 'md:[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%_-_1.5rem),transparent)]',
-} as const;
-type ListFade = keyof typeof LIST_FADES;
-
 const isActive = (pathname: string, href: string) =>
   pathname === href || pathname.startsWith(`${href}/`);
 
@@ -36,8 +25,7 @@ const isActive = (pathname: string, href: string) =>
  * Site-wide navigation with the subject picker, rendered by the root layout on every page.
  *
  * Below the md breakpoint the links and the picker sit in a menu that a button opens. From md
- * up they sit in the bar, and the list scrolls sideways when it does not fit, with a fade at
- * each side where links are out of view.
+ * up they sit in the bar, and the list scrolls sideways when it does not fit.
  */
 export default function NavBar() {
   const pathname = usePathname() ?? '';
@@ -50,7 +38,6 @@ export default function NavBar() {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const [listFade, setListFade] = useState<ListFade>('none');
 
   const activeLink = NAV_LINKS.find(({ href }) => isActive(pathname, href));
 
@@ -60,16 +47,84 @@ export default function NavBar() {
   };
   const requestClose = useEffectEvent(closeMenu);
 
+  // The panel is about to be hidden: focus in it moves to the menu button, so it is not lost.
+  const keepFocusInBar = () => {
+    if (panelRef.current?.contains(document.activeElement)) buttonRef.current?.focus();
+  };
+
   // Back and Forward close the menu, so it is not open again on a return to the page it was opened
   // on. Always listening: the router can show the other page before the event arrives.
+  const handlePopState = useEffectEvent(() => {
+    if (isOpen) keepFocusInBar();
+    setOpenFor(null);
+  });
   useEffect(() => {
-    const handlePopState = () => setOpenFor(null);
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    const listener = () => handlePopState();
+    window.addEventListener('popstate', listener);
+    return () => window.removeEventListener('popstate', listener);
   }, []);
 
-  // While the menu is open: focus its first link, and close it on Escape, on a click or focus
-  // outside the navigation, and when the window reaches the md breakpoint.
+  // The page changed while the menu was open on the previous one. A layout effect, so it runs
+  // before the browser takes focus away from the hidden panel.
+  const handlePageChange = useEffectEvent(() => {
+    if (openFor !== null && openFor !== pathname) keepFocusInBar();
+  });
+  useLayoutEffect(() => {
+    handlePageChange();
+  }, [pathname]);
+
+  // Crossing the md breakpoint hides either the menu button or the menu (reaching md closes it).
+  // Focus on the one that is hidden moves to the other: from the button to the current page's
+  // link in the bar (or the first link), and from the bar's links or picker to the button.
+  const moveFocusAcrossBreakpoint = useEffectEvent((desktop: boolean, from: Element | null) => {
+    const panel = panelRef.current;
+    const button = buttonRef.current;
+    if (!from || !panel || !button) return;
+    if (desktop && from === button) {
+      const link =
+        panel.querySelector<HTMLElement>('a[aria-current="page"]') ??
+        panel.querySelector<HTMLElement>('a[href]');
+      link?.focus();
+    } else if (!desktop && !isOpen && panel.contains(from)) {
+      button.focus();
+    }
+  });
+  const handleBreakpoint = useEffectEvent((desktop: boolean) => {
+    if (desktop && isOpen) closeMenu(false);
+    // A browser that has not taken focus from the hidden element yet
+    moveFocusAcrossBreakpoint(desktop, document.activeElement);
+  });
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const nav = navRef.current;
+    const query = window.matchMedia(DESKTOP_QUERY);
+    // Whether the window is md or wider, as the last change event reported it
+    let desktop = query.matches;
+    const handleChange = (event: MediaQueryListEvent) => {
+      desktop = event.matches;
+      handleBreakpoint(event.matches);
+    };
+    // Chromium takes focus from the hidden element before it reports the change: focus leaves for
+    // nowhere, and the query no longer gives what the last change event reported.
+    const handleFocusOut = (event: FocusEvent) => {
+      if (query.matches === desktop) return;
+      const from = event.target instanceof Element ? event.target : null;
+      queueMicrotask(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        moveFocusAcrossBreakpoint(query.matches, from);
+      });
+    };
+
+    query.addEventListener('change', handleChange);
+    nav?.addEventListener('focusout', handleFocusOut);
+    return () => {
+      query.removeEventListener('change', handleChange);
+      nav?.removeEventListener('focusout', handleFocusOut);
+    };
+  }, []);
+
+  // While the menu is open: focus its first link, and close it on Escape and on a click or focus
+  // outside the navigation.
   useEffect(() => {
     if (!isOpen) return;
     const nav = navRef.current;
@@ -86,73 +141,39 @@ export default function NavBar() {
       if (event.target instanceof Node && nav?.contains(event.target)) return;
       requestClose(false);
     };
-    const desktop =
-      typeof window.matchMedia === 'function' ? window.matchMedia(DESKTOP_QUERY) : null;
-    const handleDesktop = (event: MediaQueryListEvent) => {
-      if (event.matches) requestClose(false);
-    };
 
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('pointerdown', handleOutside);
     document.addEventListener('focusin', handleOutside);
-    desktop?.addEventListener('change', handleDesktop);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('pointerdown', handleOutside);
       document.removeEventListener('focusin', handleOutside);
-      desktop?.removeEventListener('change', handleDesktop);
     };
   }, [isOpen]);
 
   // From md up the list scrolls when it does not fit: keep the current page's link in view, also
-  // when the list gets narrower (a smaller window, or the subject picker once it has loaded), and
-  // the link that has keyboard focus. Both stay clear of the fades at the list's edges.
+  // when the list gets narrower (a smaller window, or the subject picker once it has loaded).
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
-    const revealLink = (link: Element | null) => {
-      const maxScroll = list.scrollWidth - list.clientWidth;
-      if (!link || maxScroll <= 0) return;
+    const revealActiveLink = () => {
+      const link = list.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!link || list.scrollWidth <= list.clientWidth) return;
       const listBox = list.getBoundingClientRect();
       const linkBox = link.getBoundingClientRect();
-      let target = list.scrollLeft;
-      if (linkBox.left < listBox.left + FADE_PX) {
-        target -= listBox.left + FADE_PX - linkBox.left;
-      } else if (linkBox.right > listBox.right - FADE_PX) {
-        target += linkBox.right - (listBox.right - FADE_PX);
+      if (linkBox.left < listBox.left) {
+        list.scrollLeft -= listBox.left - linkBox.left;
+      } else if (linkBox.right > listBox.right) {
+        list.scrollLeft += linkBox.right - listBox.right;
       }
-      target = Math.min(maxScroll, Math.max(0, target));
-      if (target !== list.scrollLeft) list.scrollLeft = target;
-    };
-    const revealActiveLink = () => revealLink(list.querySelector('[aria-current="page"]'));
-    const handleFocusIn = (event: FocusEvent) => {
-      if (event.target instanceof HTMLAnchorElement) revealLink(event.target);
-    };
-    // Fade the sides where links are out of view (1 px of slack for fractional scroll positions)
-    const updateFade = () => {
-      const maxScroll = list.scrollWidth - list.clientWidth;
-      const start = list.scrollLeft > 1;
-      const end = list.scrollLeft < maxScroll - 1;
-      setListFade(start && end ? 'both' : start ? 'start' : end ? 'end' : 'none');
     };
 
     revealActiveLink();
-    list.addEventListener('focusin', handleFocusIn);
-    list.addEventListener('scroll', updateFade, { passive: true });
-    // Also reports the list's first size, which sets the first fade
-    const observer =
-      typeof ResizeObserver === 'function'
-        ? new ResizeObserver(() => {
-            revealActiveLink();
-            updateFade();
-          })
-        : null;
-    observer?.observe(list);
-    return () => {
-      list.removeEventListener('focusin', handleFocusIn);
-      list.removeEventListener('scroll', updateFade);
-      observer?.disconnect();
-    };
+    if (typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(revealActiveLink);
+    observer.observe(list);
+    return () => observer.disconnect();
   }, [pathname]);
 
   return (
@@ -170,9 +191,9 @@ export default function NavBar() {
           <span className="truncate">Adaptive Knowledge Graph</span>
         </Link>
         <div className="ml-auto flex min-w-0 items-center gap-2 md:hidden">
-          {/* From sm to md (a tablet, or 200% zoom) the bar names the current page */}
+          {/* From 420 px to md (large phones, tablets, 200% zoom) the bar names the page */}
           {activeLink && (
-            <p className="hidden min-w-0 truncate text-sm font-medium text-white sm:block">
+            <p className="hidden min-w-0 truncate text-sm font-medium text-white min-[420px]:block">
               <span className="sr-only">Current page: </span>
               {activeLink.label}
             </p>
@@ -204,7 +225,7 @@ export default function NavBar() {
           {/* The list scrolls on narrow screens; the container must not clip the picker's listbox */}
           <ul
             ref={listRef}
-            className={`flex flex-col gap-1 md:min-w-0 md:flex-1 md:flex-row md:items-center md:overflow-x-auto ${LIST_FADES[listFade]}`}
+            className="flex flex-col gap-1 md:min-w-0 md:flex-1 md:flex-row md:items-center md:overflow-x-auto"
           >
             {NAV_LINKS.map(({ href, label }) => {
               const active = isActive(pathname, href);

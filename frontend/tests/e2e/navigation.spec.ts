@@ -84,36 +84,6 @@ async function openPage(page: Page, url: string, heading: string) {
   ).toBeAttached();
 }
 
-// Width of the fades at the edges of the list that scrolls (1.5rem)
-const FADE_PX = 24;
-
-/**
- * From md up the list fades out at each side where links are out of view, and `link` is clear
- * of those fades. Retried, since the fade follows scroll events.
- */
-async function expectFadesToFollowScroll(list: Locator, link: Locator) {
-  await expect(async () => {
-    const state = await list.evaluate((element) => ({
-      scrollLeft: element.scrollLeft,
-      maxScroll: element.scrollWidth - element.clientWidth,
-      mask: getComputedStyle(element).maskImage,
-    }));
-    const start = state.scrollLeft > 1;
-    const end = state.scrollLeft < state.maxScroll - 1;
-    // A gradient from transparent at each faded side (Chromium gives the direction in degrees)
-    if (start && end) expect(state.mask).toMatch(/^linear-gradient\((90deg|to right), .*calc\(/);
-    else if (start) expect(state.mask).toMatch(/^linear-gradient\((90deg|to right), (?!.*calc\()/);
-    else if (end) expect(state.mask).toMatch(/^linear-gradient\((270deg|to left), (?!.*calc\()/);
-    else expect(state.mask).toBe('none');
-
-    const listBox = await list.boundingBox();
-    const linkBox = await link.boundingBox();
-    if (!listBox || !linkBox) throw new Error('list or link not rendered');
-    if (start) expect(linkBox.x).toBeGreaterThanOrEqual(listBox.x + FADE_PX - 1);
-    if (end) expect(linkBox.x + linkBox.width).toBeLessThanOrEqual(listBox.x + listBox.width - FADE_PX + 1);
-  }).toPass({ timeout: 5_000 });
-}
-
 const allPages = [
   { url: '/', heading: 'Adaptive Knowledge Graph' },
   ...pages.map(({ url, heading }) => ({ url, heading })),
@@ -252,6 +222,8 @@ test.describe('Navigation menu on a 375 px phone', () => {
     await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
     await page.mouse.click(187, 650);
     await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+    // Focus stays where the click left it
+    await expect(menuButton).not.toBeFocused();
   });
 
   test('stays closed after Back and Forward', async ({ page }) => {
@@ -264,13 +236,46 @@ test.describe('Navigation menu on a 375 px phone', () => {
 
     await menuButton.click();
     await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
+    await expect(nav.getByRole('link', { name: 'Graph', exact: true })).toBeFocused();
     await page.goBack();
     await expect(page).toHaveURL('/about');
     await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+    // Focus was on a link in the menu: it goes back to the button
+    await expect(menuButton).toBeFocused();
     await page.goForward();
     await expect(page).toHaveURL('/graph');
     await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
     await expect(nav.getByRole('link', { name: 'Graph', exact: true })).toBeHidden();
+  });
+
+  test('keeps focus in the bar when the window crosses the md breakpoint', async ({ page }) => {
+    await openPage(page, '/assessment', 'Adaptive Assessment Engine');
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    const menuButton = nav.getByRole('button', { name: 'Menu' });
+    const current = nav.getByRole('link', { name: 'Assessment', exact: true });
+
+    // The menu button is hidden from md up: focus moves to the current page's link
+    await menuButton.focus();
+    await page.setViewportSize({ width: 900, height: 667 });
+    await expect(menuButton).toBeHidden();
+    await expect(current).toBeFocused();
+    await expect(current).toBeInViewport({ ratio: 1 });
+
+    // The link is in the closed menu below md: focus moves to the menu button
+    await page.setViewportSize({ width: 375, height: 667 });
+    await expect(current).toBeHidden();
+    await expect(menuButton).toBeFocused();
+    await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+
+    // An open menu closes at md, and its focused link stays focused in the bar
+    await page.keyboard.press('Enter');
+    await expect(nav.getByRole('link', { name: 'Graph', exact: true })).toBeFocused();
+    await page.setViewportSize({ width: 900, height: 667 });
+    await expect(nav.getByRole('link', { name: 'Graph', exact: true })).toBeFocused();
+    await expect(nav.getByRole('link', { name: 'Graph', exact: true })).toBeVisible();
+    await expect(
+      nav.getByRole('button', { name: 'Menu', includeHidden: true })
+    ).toHaveAttribute('aria-expanded', 'false');
   });
 });
 
@@ -294,35 +299,51 @@ for (const viewport of [
       }
     });
 
-    test('shows that the list scrolls, and keeps the current page clear of the fades', async ({
+    test('follows a click on the visible part of a link cut off at the edge of the list', async ({
       page,
     }) => {
       const nav = page.getByRole('navigation', { name: 'Main' });
       const list = nav.getByRole('list');
+      let clicks = 0;
 
       for (const { link, url, heading } of pages) {
         await openPage(page, url, heading);
-        await expectFadesToFollowScroll(list, nav.getByRole('link', { name: link, exact: true }));
-      }
-      // The links do not fit at this width: some page shows each fade
-      await openPage(page, '/graph', 'Knowledge Graph Visualization');
-      await expect(list).toHaveCSS('mask-image', /^linear-gradient\((270deg|to left), /);
-      await openPage(page, '/about', 'About');
-      await expect(list).toHaveCSS('mask-image', /^linear-gradient\((90deg|to right), /);
-    });
+        const current = nav.getByRole('link', { name: link, exact: true });
+        await expect(current).toBeInViewport({ ratio: 1 });
+        // Links that are partly in view at the left or right edge of the list
+        const cutOff = await list.evaluate((element) => {
+          const listBox = element.getBoundingClientRect();
+          return Array.from(element.querySelectorAll('a'))
+            .filter((anchor) => {
+              const box = anchor.getBoundingClientRect();
+              return (
+                (box.left < listBox.left && box.right > listBox.left + 1) ||
+                (box.right > listBox.right && box.left < listBox.right - 1)
+              );
+            })
+            .map((anchor) => anchor.textContent ?? '');
+        });
 
-    test('keeps a link focused with the keyboard clear of the fades', async ({ page }) => {
-      await openPage(page, '/graph', 'Knowledge Graph Visualization');
-      const nav = page.getByRole('navigation', { name: 'Main' });
-      await nav.getByRole('link', { name: 'Adaptive Knowledge Graph' }).focus();
+        for (const [index, name] of cutOff.entries()) {
+          if (index > 0) await openPage(page, url, heading);
+          const target = pages.find((candidate) => candidate.link === name);
+          const listBox = await list.boundingBox();
+          const linkBox = await nav.getByRole('link', { name, exact: true }).boundingBox();
+          if (!target || !listBox || !linkBox) throw new Error(`no link ${name} in the list`);
+          // The middle of the part of the link that is in view, as a mouse or a finger would aim
+          const left = Math.max(listBox.x, linkBox.x);
+          const right = Math.min(listBox.x + listBox.width, linkBox.x + linkBox.width);
+          await page.mouse.click((left + right) / 2, linkBox.y + linkBox.height / 2);
 
-      for (const { link } of pages) {
-        await page.keyboard.press('Tab');
-        const focused = nav.getByRole('link', { name: link, exact: true });
-        await expect(focused).toBeFocused();
-        await expect(focused).toBeInViewport({ ratio: 1 });
-        await expectFadesToFollowScroll(nav.getByRole('list'), focused);
+          await expect(page).toHaveURL(target.url);
+          await expect(
+            page.getByRole('heading', { level: 1, name: target.heading, exact: true })
+          ).toBeVisible();
+          clicks += 1;
+        }
       }
+      // The links do not fit at this width, so some page has a link cut off
+      expect(clicks).toBeGreaterThan(0);
     });
 
     test('brings the current page back into view after Back', async ({ page }) => {
@@ -340,30 +361,73 @@ for (const viewport of [
   });
 }
 
-test.describe('Navigation at 200% zoom (1280x800 window)', () => {
-  test.use({ viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 });
+// A 1280x800 window, and one a little narrower inside (a window border or a side panel)
+for (const viewport of [
+  { width: 640, height: 400 },
+  { width: 632, height: 395 },
+]) {
+  const windowSize = `${viewport.width * 2}x${viewport.height * 2}`;
+  test.describe(`Navigation at 200% zoom (${windowSize} window)`, () => {
+    test.use({ viewport, deviceScaleFactor: 2 });
 
-  test('names the current page and marks it in the menu', async ({ page }) => {
-    const nav = page.getByRole('navigation', { name: 'Main' });
-    const menuButton = nav.getByRole('button', { name: 'Menu' });
+    test('names the current page and marks it in the menu', async ({ page }) => {
+      const nav = page.getByRole('navigation', { name: 'Main' });
+      const menuButton = nav.getByRole('button', { name: 'Menu' });
 
-    for (const { link, url, heading } of pages) {
-      await openPage(page, url, heading);
-      await expect(nav.getByText(`Current page: ${link}`, { exact: true })).toBeInViewport({
-        ratio: 1,
-      });
-      await expect(menuButton).toBeInViewport({ ratio: 1 });
-      await expectNoSidewaysScroll(page);
+      for (const { link, url, heading } of pages) {
+        await openPage(page, url, heading);
+        await expect(nav.getByText(`Current page: ${link}`, { exact: true })).toBeInViewport({
+          ratio: 1,
+        });
+        await expect(menuButton).toBeInViewport({ ratio: 1 });
+        await expectNoSidewaysScroll(page);
 
-      await menuButton.click();
-      const current = nav.getByRole('link', { name: link, exact: true });
-      await expect(current).toHaveAttribute('aria-current', 'page');
-      await expect(current).toBeInViewport({ ratio: 1 });
-      await page.keyboard.press('Escape');
-      await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
-    }
+        await menuButton.click();
+        const current = nav.getByRole('link', { name: link, exact: true });
+        await expect(current).toHaveAttribute('aria-current', 'page');
+        await expect(current).toBeInViewport({ ratio: 1 });
+        await page.keyboard.press('Escape');
+        await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+      }
+    });
   });
-});
+}
+
+/** The element shows all of its text: nothing is cut off with an ellipsis. */
+async function expectNotTruncated(locator: Locator) {
+  const { scrollWidth, clientWidth } = await locator.evaluate((element) => ({
+    scrollWidth: element.scrollWidth,
+    clientWidth: element.clientWidth,
+  }));
+  expect(clientWidth).toBeGreaterThan(0);
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+}
+
+// From 420 px the bar names the current page next to the brand, and both fit
+for (const viewport of [
+  { width: 420, height: 800 },
+  { width: 430, height: 932 },
+]) {
+  test.describe(`Navigation on a ${viewport.width} px phone`, () => {
+    test.use({ viewport });
+
+    test('names the current page without cutting off the brand', async ({ page }) => {
+      const nav = page.getByRole('navigation', { name: 'Main' });
+      const brand = nav.getByRole('link', { name: 'Adaptive Knowledge Graph' });
+
+      for (const { link, url, heading } of pages) {
+        await openPage(page, url, heading);
+        const label = nav.getByText(`Current page: ${link}`, { exact: true });
+        await expect(label).toBeInViewport({ ratio: 1 });
+        await expectNotTruncated(label);
+        await expect(brand).toBeInViewport({ ratio: 1 });
+        await expectNotTruncated(brand.locator('span'));
+        await expect(nav.getByRole('button', { name: 'Menu' })).toBeInViewport({ ratio: 1 });
+        await expectNoSidewaysScroll(page);
+      }
+    });
+  });
+}
 
 test.describe('Navigation bar at 1280x800', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
@@ -380,8 +444,6 @@ test.describe('Navigation bar at 1280x800', () => {
     });
     await expect(nav.getByRole('button', { name: 'Menu' })).toBeHidden();
     await expect(nav.getByText(/Current page:/)).toBeHidden();
-    // Every link fits, so the list has no fade
-    await expect(nav.getByRole('list')).toHaveCSS('mask-image', 'none');
     await expectNoSidewaysScroll(page);
   });
 });

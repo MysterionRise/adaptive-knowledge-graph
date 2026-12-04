@@ -282,6 +282,46 @@ describe('NavBar', () => {
       expect(menuButton()).toHaveAttribute('aria-expanded', 'false');
     });
 
+    it('returns focus from the menu to the button on Back and Forward', () => {
+      mockPathname = '/graph';
+      render(<NavBar />);
+      openMenu();
+      expect(link('Graph')).toHaveFocus();
+
+      popState();
+
+      expect(menuButton()).toHaveAttribute('aria-expanded', 'false');
+      expect(menuButton()).toHaveFocus();
+    });
+
+    it('returns focus from the menu to the button when the router shows the page first', () => {
+      mockPathname = '/graph';
+      const { rerender } = render(<NavBar />);
+      openMenu();
+      act(() => link('Compare').focus());
+
+      mockPathname = '/about';
+      rerender(<NavBar />);
+
+      expect(menuButton()).toHaveAttribute('aria-expanded', 'false');
+      expect(menuButton()).toHaveFocus();
+      popState();
+      expect(menuButton()).toHaveFocus();
+    });
+
+    it('leaves focus alone on Back and Forward when the menu is closed', () => {
+      mockPathname = '/graph';
+      const { rerender } = render(<NavBar />);
+      // From md up the links are in the bar
+      act(() => link('Compare').focus());
+
+      popState();
+      expect(link('Compare')).toHaveFocus();
+      mockPathname = '/about';
+      rerender(<NavBar />);
+      expect(link('Compare')).toHaveFocus();
+    });
+
     it('closes on a click or focus outside the navigation without taking focus', () => {
       render(
         <>
@@ -343,14 +383,19 @@ describe('NavBar', () => {
     describe('at the md breakpoint', () => {
       type Listener = (event: { matches: boolean }) => void;
       let listeners: Listener[];
+      // What the query gives now; the change event can come later
+      let desktop: boolean;
       const originalMatchMedia = window.matchMedia;
 
       beforeEach(() => {
         listeners = [];
+        desktop = false;
         window.matchMedia = jest.fn(
           (query: string) =>
             ({
-              matches: false,
+              get matches() {
+                return desktop;
+              },
               media: query,
               addEventListener: (_: string, listener: Listener) => listeners.push(listener),
               removeEventListener: (_: string, listener: Listener) => {
@@ -364,17 +409,133 @@ describe('NavBar', () => {
         window.matchMedia = originalMatchMedia;
       });
 
+      const crossBreakpoint = (matches: boolean) =>
+        act(() => {
+          desktop = matches;
+          listeners.forEach((listener) => listener({ matches }));
+        });
+
       it('closes when the window reaches the breakpoint', () => {
-        render(<NavBar />);
+        const { unmount } = render(<NavBar />);
         openMenu();
         expect(window.matchMedia).toHaveBeenCalledWith('(min-width: 768px)');
 
-        act(() => listeners.forEach((listener) => listener({ matches: false })));
+        crossBreakpoint(false);
         expect(menuButton()).toHaveAttribute('aria-expanded', 'true');
+        expect(link('Graph')).toHaveFocus();
 
-        act(() => listeners.forEach((listener) => listener({ matches: true })));
+        crossBreakpoint(true);
         expect(menuButton()).toHaveAttribute('aria-expanded', 'false');
+        // The link is in the bar now and keeps focus
+        expect(link('Graph')).toHaveFocus();
+
+        unmount();
         expect(listeners).toEqual([]);
+      });
+
+      it('moves focus from the menu button to the current page in the bar', () => {
+        mockPathname = '/assessment';
+        render(<NavBar />);
+        act(() => menuButton().focus());
+
+        crossBreakpoint(true);
+
+        expect(link('Assessment')).toHaveFocus();
+      });
+
+      it('moves focus from the menu button to the first link on the home page', () => {
+        render(<NavBar />);
+        act(() => menuButton().focus());
+
+        crossBreakpoint(true);
+
+        expect(link('Graph')).toHaveFocus();
+      });
+
+      it('moves focus from the bar to the menu button below the breakpoint', () => {
+        render(<NavBar />);
+        act(() => link('Demo Status').focus());
+
+        crossBreakpoint(false);
+
+        expect(menuButton()).toHaveFocus();
+        expect(menuButton()).toHaveAttribute('aria-expanded', 'false');
+      });
+
+      // Chromium takes focus from the element that the new width hides before the change event
+      it('moves focus from a hidden menu button before the change is reported', async () => {
+        mockPathname = '/assessment';
+        render(<NavBar />);
+        act(() => menuButton().focus());
+
+        desktop = true;
+        await act(async () => menuButton().blur());
+        expect(link('Assessment')).toHaveFocus();
+
+        crossBreakpoint(true);
+        expect(link('Assessment')).toHaveFocus();
+      });
+
+      it('moves focus from a hidden link before the change is reported', async () => {
+        desktop = true;
+        render(<NavBar />);
+        act(() => link('Compare').focus());
+
+        desktop = false;
+        await act(async () => link('Compare').blur());
+        expect(menuButton()).toHaveFocus();
+
+        crossBreakpoint(false);
+        expect(menuButton()).toHaveFocus();
+      });
+
+      it('leaves focus alone when it leaves without a crossing, or for another element', async () => {
+        render(
+          <>
+            <NavBar />
+            <button type="button">Outside</button>
+          </>
+        );
+        const outside = screen.getByRole('button', { name: 'Outside' });
+
+        // A click outside closes the menu, and focus leaves its link for nowhere, at the same width
+        openMenu();
+        fireEvent.pointerDown(document.body);
+        await act(async () => link('Graph').blur());
+        expect(menuButton()).toHaveAttribute('aria-expanded', 'false');
+        expect(document.body).toHaveFocus();
+
+        // Focus moves on to another element as the width changes
+        act(() => menuButton().focus());
+        desktop = true;
+        await act(async () => outside.focus());
+        expect(outside).toHaveFocus();
+
+        // Focus is lost as the width changes, but taken by another element before it is moved
+        desktop = false;
+        act(() => menuButton().focus());
+        desktop = true;
+        await act(async () => {
+          menuButton().blur();
+          outside.focus();
+        });
+        expect(outside).toHaveFocus();
+      });
+
+      it('leaves focus outside the navigation alone', () => {
+        render(
+          <>
+            <NavBar />
+            <button type="button">Outside</button>
+          </>
+        );
+        const outside = screen.getByRole('button', { name: 'Outside' });
+        act(() => outside.focus());
+
+        crossBreakpoint(true);
+        expect(outside).toHaveFocus();
+        crossBreakpoint(false);
+        expect(outside).toHaveFocus();
       });
     });
   });
@@ -433,31 +594,20 @@ describe('NavBar', () => {
 
     const list = () => within(nav()).getAllByRole('list')[0];
 
-    it('scrolls the link of the current page into view, clear of the fade', () => {
+    it('scrolls the link of the current page into view', () => {
       mockPathname = '/about';
       boxes.set('list', { left: 250, right: 650 });
       boxes.set('About', { left: 860, right: 920 });
 
       render(<NavBar />);
 
-      // The link's right edge ends 24 px (the fade) inside the list's right edge
-      expect(list().scrollLeft).toBe(294);
-    });
-
-    it('scrolls no further than the end of the list', () => {
-      mockPathname = '/about';
-      boxes.set('list', { left: 250, right: 650 });
-      boxes.set('About', { left: 900, right: 960 });
-
-      render(<NavBar />);
-
-      expect(list().scrollLeft).toBe(300);
+      expect(list().scrollLeft).toBe(270);
     });
 
     it('keeps the link in view when the list gets narrower', () => {
       mockPathname = '/about';
       boxes.set('list', { left: 250, right: 650 });
-      boxes.set('About', { left: 560, right: 620 });
+      boxes.set('About', { left: 590, right: 650 });
       render(<NavBar />);
       expect(list().scrollLeft).toBe(0);
 
@@ -465,46 +615,27 @@ describe('NavBar', () => {
       boxes.set('list', { left: 250, right: 610 });
       resize(list());
 
-      expect(list().scrollLeft).toBe(34);
+      expect(list().scrollLeft).toBe(40);
     });
 
     it('scrolls back to a link before the visible part, on resize and on another page', () => {
-      mockPathname = '/comparison';
+      mockPathname = '/graph';
       boxes.set('list', { left: 250, right: 650 });
-      boxes.set('Compare', { left: 450, right: 520 });
+      boxes.set('Graph', { left: 250, right: 310 });
       const { rerender } = render(<NavBar />);
       expect(list().scrollLeft).toBe(0);
       list().scrollLeft = 300;
 
-      boxes.set('Compare', { left: 100, right: 170 });
-      resize(list());
-      expect(list().scrollLeft).toBe(126);
-
-      // No further back than the start of the list
-      mockPathname = '/graph';
       boxes.set('Graph', { left: -50, right: 10 });
-      rerender(<NavBar />);
+      resize(list());
       expect(list().scrollLeft).toBe(0);
 
       mockPathname = '/about';
       boxes.set('About', { left: 700, right: 760 });
       rerender(<NavBar />);
-      expect(list().scrollLeft).toBe(134);
+      expect(list().scrollLeft).toBe(110);
       // Only the current page's observer is left
       expect(observed.size).toBe(1);
-    });
-
-    it('scrolls a link that gets keyboard focus clear of the fade', () => {
-      mockPathname = '/graph';
-      boxes.set('list', { left: 250, right: 650 });
-      boxes.set('Graph', { left: 250, right: 310 });
-      boxes.set('Assessment', { left: 600, right: 690 });
-      render(<NavBar />);
-      expect(list().scrollLeft).toBe(0);
-
-      act(() => link('Assessment').focus());
-
-      expect(list().scrollLeft).toBe(64);
     });
 
     it('leaves a list that fits alone', () => {
@@ -516,65 +647,6 @@ describe('NavBar', () => {
       render(<NavBar />);
 
       expect(list().scrollLeft).toBe(0);
-    });
-
-    describe('fades', () => {
-      const FADE_END = 'md:[mask-image:linear-gradient(to_left,transparent,black_1.5rem)]';
-      const FADE_START = 'md:[mask-image:linear-gradient(to_right,transparent,black_1.5rem)]';
-      const FADE_BOTH =
-        'md:[mask-image:linear-gradient(to_right,transparent,black_1.5rem,black_calc(100%_-_1.5rem),transparent)]';
-      const fade = () =>
-        list()
-          .className.split(' ')
-          .find((name) => name.includes('mask-image'));
-      const scrollTo = (left: number) => {
-        list().scrollLeft = left;
-        fireEvent.scroll(list());
-      };
-
-      it('fades the sides where links are out of view', () => {
-        boxes.set('list', { left: 250, right: 650 });
-        render(<NavBar />);
-        expect(fade()).toBeUndefined();
-
-        // The first size report
-        resize(list());
-        expect(fade()).toBe(FADE_END);
-
-        scrollTo(150);
-        expect(fade()).toBe(FADE_BOTH);
-
-        scrollTo(300);
-        expect(fade()).toBe(FADE_START);
-
-        // A wider window: every link fits
-        listWidths = { scrollWidth: 400, clientWidth: 400 };
-        list().scrollLeft = 0;
-        resize(list());
-        expect(fade()).toBeUndefined();
-      });
-
-      it('treats a fractional position next to an end as that end', () => {
-        boxes.set('list', { left: 250, right: 650 });
-        render(<NavBar />);
-
-        scrollTo(0.5);
-        expect(fade()).toBe(FADE_END);
-
-        scrollTo(299.5);
-        expect(fade()).toBe(FADE_START);
-      });
-
-      it('follows the scroll position without ResizeObserver', () => {
-        // @ts-expect-error jsdom and old browsers have no ResizeObserver
-        window.ResizeObserver = undefined;
-        boxes.set('list', { left: 250, right: 650 });
-        render(<NavBar />);
-
-        scrollTo(150);
-
-        expect(fade()).toBe(FADE_BOTH);
-      });
     });
   });
 });

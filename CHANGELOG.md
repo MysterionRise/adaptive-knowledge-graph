@@ -259,15 +259,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the header and the question box stay in place.
 - The navigation works on phones and small tablets
   ([#359](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/359)).
-  The links had no room below about 456 px, and every page scrolled sideways.
-  Below 768 px a menu button now opens the links and the subject picker.
-  Escape and a click on a link close the menu and return focus to the button.
-  A click or focus outside the menu, Back and Forward close it too. From
-  640 px the bar also names the current page. From 768 px the bar keeps its
-  layout. When the links do not fit, up to about 1024 px, the list fades out
-  at each side where more links are, and it scrolls the current page's link
-  and a link with keyboard focus into view. The chat's question box can
-  shrink too, so no page scrolls sideways at 320 to 390 px.
+  On phones the links had no room (0 px wide up to about 440 px), and every
+  page scrolled sideways. Below 768 px a menu button now opens the links and
+  the subject picker. Escape and a click on a link in the menu close it and
+  return focus to the button. A click or focus outside the navigation, Back
+  and Forward close it too. When Back, Forward or a change of window width
+  hides the element that has focus, focus moves to the menu button or to the
+  links in the bar. From 420 px the bar also names the current page. From
+  768 px the bar looks as before, and the list scrolls to the current page's
+  link when it does not fit. The chat's question box can shrink too, so no
+  page scrolls sideways at 320 to 390 px.
 
 ## [0.3.0] - 2026-10-29
 
