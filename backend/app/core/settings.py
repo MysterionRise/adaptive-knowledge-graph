@@ -124,6 +124,11 @@ class Settings(BaseSettings):
     neo4j_user: str = "neo4j"
     neo4j_password: str = "password"
     neo4j_database: str = "neo4j"
+    # Driver limits for getting a connection (#352): the TCP connect, and the whole acquisition
+    # of a pooled or new connection (Bolt handshake and login included). The driver has no
+    # client-side read timeout, so neither bounds a query on an open connection.
+    neo4j_connection_timeout_seconds: float = Field(default=5.0, gt=0)
+    neo4j_connection_acquisition_timeout_seconds: float = Field(default=10.0, gt=0)
 
     # OpenSearch
     opensearch_host: str = "localhost"
@@ -208,6 +213,10 @@ class Settings(BaseSettings):
     # question (#282). 0, the default, uses only the concepts recognised in the question: on
     # the v0.3.0 golden set every neighbour budget tried lowered citation hits.
     rag_kg_expansion_max_neighbours: int = 0
+    # How long each Neo4j call of KG expansion may take (#352): connecting, loading a subject's
+    # concept names, each neighbour lookup. Past it the call counts as failed, the request makes
+    # no further graph calls and continues without the graph (kg_expansion_status "failed").
+    rag_kg_expansion_timeout_seconds: float = Field(default=4.0, gt=0)
 
     # Retrieval mode for OpenSearch: "knn" (vector only) or "hybrid" (BM25 + kNN with RRF)
     retrieval_mode: Literal["knn", "hybrid"] = "hybrid"

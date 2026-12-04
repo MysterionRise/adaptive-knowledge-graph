@@ -95,7 +95,15 @@ class Neo4jAdapter:
     def connect(self):
         """Connect to Neo4j database."""
         try:
-            self.driver = GraphDatabase.driver(self.uri, auth=(self.user, self.password))
+            # The timeouts bound getting a connection; the driver has no client-side limit for
+            # a query on an open one (KG expansion adds its own deadline, #352).
+            acquisition_timeout = settings.neo4j_connection_acquisition_timeout_seconds
+            self.driver = GraphDatabase.driver(
+                self.uri,
+                auth=(self.user, self.password),
+                connection_timeout=settings.neo4j_connection_timeout_seconds,
+                connection_acquisition_timeout=acquisition_timeout,
+            )
             # Test connection
             with self._get_session() as session:
                 result = session.run("RETURN 1 as test")
@@ -853,6 +861,14 @@ def get_neo4j_adapter(subject_id: str | None = None) -> Neo4jAdapter:
             # Reconnect a cached adapter that was closed
             adapter.connect()
         return adapter
+
+
+def connected_neo4j_adapter(subject_id: str | None = None) -> Neo4jAdapter | None:
+    """The subject's cached adapter if it is connected, else None. Never connects (#352)."""
+    from backend.app.core.subjects import get_default_subject_id
+
+    adapter = _neo4j_adapters.get(get_default_subject_id() if subject_id is None else subject_id)
+    return adapter if adapter is not None and adapter.driver is not None else None
 
 
 def clear_neo4j_adapters() -> None:

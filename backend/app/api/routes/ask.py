@@ -47,14 +47,14 @@ _SOURCE_PREVIEW_CHARS = 200
 #   ok       - concepts from the question were found in the graph and added to the
 #              keyword query
 #   empty    - the graph was queried, but no concept in the question matched or had neighbours
-#   failed   - a Neo4j error (or a graph with no concepts) stopped expansion; the request
-#              continues with plain retrieval
+#   failed   - a Neo4j error or timeout (RAG_KG_EXPANSION_TIMEOUT_SECONDS, #352), or a graph
+#              with no concepts, stopped expansion; the request continues with plain retrieval
 #   disabled - expansion was off for the request (use_kg_expansion=false or RAG_KG_EXPANSION)
 KGExpansionStatus = Literal["ok", "empty", "failed", "disabled"]
 KG_EXPANSION_STATUS_DESCRIPTION = (
     "KG expansion outcome: ok (concepts added), empty (no matching concepts), failed (a "
-    "graph error: the subject's concepts could not be loaded or a neighbour lookup failed; "
-    "retrieval used the question plus any concepts found before the error) or disabled."
+    "graph error or timeout: the subject's concepts could not be loaded or a neighbour lookup "
+    "failed; retrieval used the question plus any concepts found before the error) or disabled."
 )
 
 

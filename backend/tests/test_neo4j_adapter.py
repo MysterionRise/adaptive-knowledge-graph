@@ -22,6 +22,7 @@ from backend.app.kg.neo4j_adapter import (
     Neo4jAdapter,
     _neo4j_adapters,
     clear_neo4j_adapters,
+    connected_neo4j_adapter,
     get_neo4j_adapter,
 )
 from backend.app.kg.schema import (
@@ -215,11 +216,28 @@ class TestConnect:
 
         assert adapter.driver is mock_driver
         mock_graph_db.driver.assert_called_once_with(
-            "bolt://localhost:7687", auth=("neo4j", "password")
+            "bolt://localhost:7687",
+            auth=("neo4j", "password"),
+            connection_timeout=5.0,
+            connection_acquisition_timeout=10.0,
         )
         # Verify the connection test query was executed
         mock_session.run.assert_called_once_with("RETURN 1 as test")
         mock_result.single.assert_called_once()
+
+    @patch("backend.app.kg.neo4j_adapter.GraphDatabase")
+    def test_driver_timeouts_come_from_settings(self, mock_graph_db, monkeypatch):
+        """Getting a connection is bounded by the configured timeouts (#352)."""
+        from backend.app.core.settings import settings
+
+        monkeypatch.setattr(settings, "neo4j_connection_timeout_seconds", 1.5)
+        monkeypatch.setattr(settings, "neo4j_connection_acquisition_timeout_seconds", 4.0)
+
+        Neo4jAdapter(uri="bolt://localhost:7687", user="neo4j", password="password").connect()
+
+        kwargs = mock_graph_db.driver.call_args.kwargs
+        assert kwargs["connection_timeout"] == 1.5
+        assert kwargs["connection_acquisition_timeout"] == 4.0
 
     @patch("backend.app.kg.neo4j_adapter.GraphDatabase")
     def test_connect_failure_raises(self, mock_graph_db):
@@ -1289,6 +1307,21 @@ class TestFactoryFunction:
         # Should not raise when registry is empty
         clear_neo4j_adapters()
         assert len(_neo4j_adapters) == 0
+
+    @patch("backend.app.kg.neo4j_adapter.GraphDatabase")
+    def test_connected_adapter_is_returned_without_connecting(self, mock_graph_db):
+        """KG expansion reuses a connected adapter without a Neo4j call (#352)."""
+        assert connected_neo4j_adapter("us_history") is None  # none cached
+
+        adapter = Neo4jAdapter(label_prefix="us_history")
+        _neo4j_adapters["us_history"] = adapter
+        assert connected_neo4j_adapter("us_history") is None  # cached but not connected
+
+        adapter.driver = MagicMock()
+        assert connected_neo4j_adapter("us_history") is adapter
+        assert connected_neo4j_adapter(None) is adapter  # the default subject
+        mock_graph_db.driver.assert_not_called()
+        adapter.driver.session.assert_not_called()
 
 
 @pytest.mark.unit

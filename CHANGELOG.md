@@ -282,6 +282,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   question, and the demo scripts no longer ask "What caused the American
   Revolution?". That question stays in the golden set as a tracked failure
   until the retrieval fix.
+- KG expansion no longer waits as long as Neo4j does
+  ([#352](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/352)).
+  The Neo4j driver had no timeouts, so with Neo4j paused, a request waited
+  for it and then reported `kg_expansion_status: "ok"`. The driver now has a
+  connect timeout
+  (`NEO4J_CONNECTION_TIMEOUT_SECONDS`, default 5) and a timeout for getting a
+  connection (`NEO4J_CONNECTION_ACQUISITION_TIMEOUT_SECONDS`, default 10). It
+  has no limit for a query on an open connection, so each Neo4j call of KG
+  expansion runs in a worker thread with a deadline
+  (`RAG_KG_EXPANSION_TIMEOUT_SECONDS`, default 4). Past it the request makes
+  no further graph calls, continues without the graph and reports `failed`.
+  At most 8 workers wait for Neo4j at once; one that ran out of time ends
+  when the driver gives up on its connection. Against a paused Neo4j 5.26
+  container, the three endpoints reported `failed` after about 4 seconds. On
+  the running container, expansion took at most 13 ms per golden US History
+  question, and the first neighbour lookup after a restart up to 2.6 seconds.
 
 ## [0.3.0] - 2026-10-29
 
