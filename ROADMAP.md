@@ -122,8 +122,10 @@ and the code changes for
 [#348](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/348)
 and
 [#349](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/349).
-The live criteria of those three (shares over real samples, the American
-Revolution quiz preset) are still to be measured, so the issues stay open.
+Those three stay open for their remaining criteria: checks over samples of
+generated quizzes, the American Revolution quiz preset and, for
+[#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347),
+varied base chunks across repeat quizzes.
 
 - Chat and Compare: the conversation kept across navigation, Back and reload
   ([#355](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/355)),

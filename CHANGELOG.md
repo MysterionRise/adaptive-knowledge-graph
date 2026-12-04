@@ -89,7 +89,7 @@ From 0.3.0, with data seeded by that release:
   after `poetry install`, `make doctor` fails when an index no longer matches
   the installed embedding stack, and `make embedding-parity SUBJECT=…`
   compares stored vectors with new ones.
-  <!-- FILL (embedding parity measured in the release session: the min cosine that "make embedding-parity SUBJECT=us_history RERANKER=1" and "make embedding-parity SUBJECT=economics RERANKER=1" print for an index built by 0.3.0, as one sentence. The maintainer's comment of 2 November on pull request #278 records the same check for these lock versions, without the reranker check: cite it if the session does not repeat the measurement) -->
+  <!-- FILL (embedding parity measured in the release session: the min cosine that "make embedding-parity SUBJECT=us_history RERANKER=1" and "make embedding-parity SUBJECT=economics RERANKER=1" print for an index built by 0.3.0, as one sentence. The maintainer's comment of 2 November on pull request #278 records the same check for these lock versions, without the reranker check: cite it if the session does not repeat the measurement. If #337 merged, update the versions above, and the fallback is the parity result pasted on #337) -->
 - **Window retrieval.** Clearing a subject's graph also removes its Chunk
   nodes and NEXT edges. If you use `VECTOR_BACKEND=neo4j` or `hybrid`, run
   `make build-windows SUBJECT=…` again after the rebuild.
@@ -339,18 +339,6 @@ From 0.3.0, with data seeded by that release:
 
 ### Fixed
 
-- Four advisories in the frontend's dev-only tooling, and the allowlist
-  follows them again
-  ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)):
-  `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m) and `ws` 8.23.1
-  (GHSA-37g9-w4hg-h9qr) are fixed releases within the range their parents
-  allow, so only the lock changes. New advisories for `glob` 13.0.6
-  (GHSA-qxr8-q827-836c) and `minimatch` 9.0.9 and 10.2.6
-  (GHSA-c859-jr93-m5j4) are fixed only in new majors that jest, ESLint and
-  tailwindcss 3 do not accept yet, so they are allowlisted until 2027-01-31.
-  The `picomatch` advisory GHSA-fc5q-39xc-vjpf was withdrawn on 18 November,
-  so its entry is gone. The advisory job in CI failed on `main` because of
-  these.
 - Graph builder quality
   ([#213](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/213)):
   - **Numbered names.** YAKE never ends a keyword with "I" or "II", so both
@@ -411,6 +399,18 @@ From 0.3.0, with data seeded by that release:
   through jest 30, tailwindcss 3 and `eslint-config-next` 16 and are not in the
   production bundle. No fixed release exists, so it is allowlisted until
   2027-01-31. The advisory job in CI failed on `main` because of it.
+- Four advisories in the frontend's dev-only tooling, and the allowlist
+  follows them again
+  ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)):
+  `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m) and `ws` 8.23.1
+  (GHSA-37g9-w4hg-h9qr) are fixed releases within the range their parents
+  allow, so only the lock changes. New advisories for `glob` 13.0.6
+  (GHSA-qxr8-q827-836c) and `minimatch` 9.0.9 and 10.2.6
+  (GHSA-c859-jr93-m5j4) are fixed only in new majors that jest, ESLint and
+  tailwindcss 3 do not accept yet, so they are allowlisted until 2027-01-31.
+  The `picomatch` advisory GHSA-fc5q-39xc-vjpf was withdrawn on 18 November,
+  so its entry is gone. The advisory job in CI failed on `main` because of
+  these.
 - Quizzes are tied to their topic, their answer key is no longer guessable,
   and their questions no longer refer to a text the student never sees
   ([#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347),
