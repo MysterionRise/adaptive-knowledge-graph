@@ -31,6 +31,11 @@ make demo-eval
 make demo-client-check
 ```
 
+The gate asks the questions and quiz topics below and checks what the answers
+say; they are listed, with the rules, in
+[scripted_questions.yaml](scripted_questions.yaml). Change a question there
+when you change it here.
+
 Open:
 
 - `http://localhost:3000`
@@ -101,8 +106,11 @@ Ask:
 What was the Stamp Act and how did it lead to colonial resistance?
 ```
 
-(The broader "What caused the American Revolution?" works too and retrieves
-more tangential passages; use it when you want to discuss ranking.)
+(A follow-up from the same chapter, "Why did colonists protest with the Boston
+Tea Party?", also gets a cited answer. Do not ask a broad question about the
+causes of the American Revolution: retrieval misses the 1763-1774 passages
+today and the answer is hedged
+([#340](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/340)).)
 
 Show:
 

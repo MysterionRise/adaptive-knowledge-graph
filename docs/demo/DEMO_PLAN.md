@@ -71,8 +71,14 @@ Switch to the live app at <http://localhost:3000>.
 colonial resistance?"
 
 > This question works well because the retriever finds relevant chunks and the
-> LLM produces a substantive answer with citations. Very broad questions such as
-> "What caused the American Revolution?" can pull in tangential chunks.
+> LLM produces a substantive answer with citations. A broad question about the
+> causes of the American Revolution does not work today: retrieval misses the
+> 1763-1774 passages and the answer is hedged
+> ([#340](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/340)).
+> Do not ask it live.
+
+`make demo-client-check` asks the recommended question and checks what the
+answer says ([scripted_questions.yaml](scripted_questions.yaml)).
 
 What happens behind the scenes:
 

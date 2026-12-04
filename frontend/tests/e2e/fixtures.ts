@@ -368,6 +368,15 @@ async function installApiMock(page: Page): Promise<ApiMock> {
   return api;
 }
 
+/** The whole page fits the window: nothing scrolls sideways (WCAG 1.4.10 Reflow). */
+export async function expectNoSidewaysScroll(page: Page) {
+  const { scrollWidth, clientWidth } = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(scrollWidth, 'page width').toBe(clientWidth);
+}
+
 export const test = base.extend<{ api: ApiMock }>({
   api: [
     async ({ page }, provide) => {

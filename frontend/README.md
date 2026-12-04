@@ -54,7 +54,8 @@ Restart the dev server after changing environment variables.
 | `/about` | Project overview and attribution |
 
 A shared navigation bar (Graph, AI Tutor, Compare, Assessment, Demo Status,
-About) appears on every page. Unknown URLs show a "Page not found" page, and an
+About) appears on every page. Below 768 px the links and the subject picker
+open from a **Menu** button. Unknown URLs show a "Page not found" page, and an
 unexpected error shows an error page with **Try again**.
 
 ## Key UI surfaces
@@ -64,7 +65,13 @@ unexpected error shows an error page with **Try again**.
   the browser (`localStorage` key `akg-preferences`) and survives a reload.
 - **AI Tutor** (`/chat`) streams answers and shows citations, a retrieval
   summary, the graph concepts used for retrieval, their related concepts (not
-  searched) and a KG expansion toggle.
+  searched) and a KG expansion toggle. Each subject's conversation is kept for
+  the browser tab (`sessionStorage` key `akg-chat`, the last 40 messages per
+  subject), so it survives navigation, Back and a reload. An answer cut off by
+  leaving or reloading the page is marked as interrupted, with **Retry**.
+  **New conversation** clears the current subject's conversation. A question
+  in the URL (`/chat?question=...`, from the concept links) is asked once and
+  then taken out of the URL, so a reload or Back does not ask it again.
 - **Graph** colours edges by relationship type (`PREREQ`, `RELATED` and
   `COVERS`) and sizes nodes by importance.
 - **Assessment** generates topic-based questions, updates synthetic mastery

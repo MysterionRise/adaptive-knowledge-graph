@@ -3,9 +3,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import { describeError, isAbortError } from '@/lib/api-errors';
+import { examplesFor } from '@/lib/examples';
+import {
+  formatLatency,
+  sharedPassagesText,
+  sourceOverlap,
+  type SourceOverlap,
+} from '@/lib/source-overlap';
 import type { QuestionResponse } from '@/lib/types';
 import { Loader2, Network, Sparkles } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
+import ComparisonSourceList from '@/components/ComparisonSourceList';
 import ErrorMessage from '@/components/ErrorMessage';
 import MarkdownContent from '@/components/MarkdownContent';
 import PageHeader from '@/components/PageHeader';
@@ -14,33 +22,13 @@ type Variant = 'kg' | 'plain';
 
 type AnswerState =
   | { status: 'loading' }
-  | { status: 'success'; response: QuestionResponse }
+  /** `latencyMs`: from sending the request to receiving the answer, measured in the browser. */
+  | { status: 'success'; response: QuestionResponse; latencyMs: number }
   | { status: 'error'; message: string };
 
-const VARIANTS: Variant[] = ['kg', 'plain'];
+type Answered = Extract<AnswerState, { status: 'success' }>;
 
-const SUBJECT_EXAMPLES: Record<string, string[]> = {
-  us_history: [
-    'What caused the American Revolution?',
-    'Explain the significance of the Constitution',
-    'How did the Civil War affect society?',
-  ],
-  economics: [
-    'How do supply and demand determine prices?',
-    'What is the role of the Federal Reserve?',
-    'Explain the causes of inflation',
-  ],
-  biology: [
-    'What is the process of photosynthesis?',
-    'How does DNA replication work?',
-    'Explain natural selection and evolution',
-  ],
-  world_history: [
-    'What caused the fall of the Roman Empire?',
-    'Explain the impact of the Renaissance',
-    'How did colonialism shape the modern world?',
-  ],
-};
+const VARIANTS: Variant[] = ['kg', 'plain'];
 
 export default function ComparisonPage() {
   const currentSubject = useAppStore((state) => state.currentSubject);
@@ -77,13 +65,15 @@ function ComparisonWorkspace({ subject }: { subject: string }) {
     controllersRef.current[variant] = controller;
     setAnswers((prev) => ({ ...prev, [variant]: { status: 'loading' } }));
 
+    const startedAt = performance.now();
     try {
       const response = await apiClient.askQuestion(
         { question: text, use_kg_expansion: variant === 'kg', top_k: 5 },
         subject,
         { signal: controller.signal }
       );
-      setAnswers((prev) => ({ ...prev, [variant]: { status: 'success', response } }));
+      const latencyMs = performance.now() - startedAt;
+      setAnswers((prev) => ({ ...prev, [variant]: { status: 'success', response, latencyMs } }));
     } catch (error) {
       if (isAbortError(error)) return;
       setAnswers((prev) => ({
@@ -105,7 +95,15 @@ function ComparisonWorkspace({ subject }: { subject: string }) {
   const isLoading = VARIANTS.some((variant) => answers[variant]?.status === 'loading');
   const hasResults = VARIANTS.some((variant) => answers[variant] !== undefined);
   const hasAnswer = VARIANTS.some((variant) => answers[variant]?.status === 'success');
-  const exampleQuestions = SUBJECT_EXAMPLES[subject] || SUBJECT_EXAMPLES.us_history;
+  const exampleQuestions = examplesFor('comparison', subject);
+
+  // The sources can be compared once both answers are in
+  const kgAnswer = answers.kg?.status === 'success' ? answers.kg : undefined;
+  const plainAnswer = answers.plain?.status === 'success' ? answers.plain : undefined;
+  const overlap =
+    kgAnswer && plainAnswer
+      ? sourceOverlap(kgAnswer.response.sources ?? [], plainAnswer.response.sources ?? [])
+      : undefined;
 
   return (
     <>
@@ -124,7 +122,7 @@ function ComparisonWorkspace({ subject }: { subject: string }) {
               type="text"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
-              placeholder="e.g., What caused the American Revolution?"
+              placeholder={`e.g., ${exampleQuestions[0]}`}
               maxLength={500}
               className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
               disabled={isLoading}
@@ -169,6 +167,11 @@ function ComparisonWorkspace({ subject }: { subject: string }) {
         </form>
       </div>
 
+      {/* Overlap of the two answers' sources */}
+      {overlap && kgAnswer && plainAnswer && (
+        <OverlapSummary overlap={overlap} kg={kgAnswer} plain={plainAnswer} />
+      )}
+
       {/* Comparison Results */}
       {hasResults && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -192,6 +195,9 @@ function ComparisonWorkspace({ subject }: { subject: string }) {
               <AnswerPanel
                 state={answers.kg}
                 showKGInfo={true}
+                shared={overlap?.kgShared}
+                onlyLabel={ONLY_KG_LABEL}
+                onlyClassName="border-green-200 bg-green-100 text-green-800"
                 spinnerClassName="text-green-600"
                 onRetry={() => void requestAnswer('kg', askedQuestion)}
               />
@@ -217,6 +223,9 @@ function ComparisonWorkspace({ subject }: { subject: string }) {
               <AnswerPanel
                 state={answers.plain}
                 showKGInfo={false}
+                shared={overlap?.plainShared}
+                onlyLabel={ONLY_PLAIN_LABEL}
+                onlyClassName="border-amber-200 bg-amber-50 text-amber-800"
                 spinnerClassName="text-gray-600"
                 onRetry={() => void requestAnswer('plain', askedQuestion)}
               />
@@ -257,14 +266,66 @@ function ComparisonWorkspace({ subject }: { subject: string }) {
   );
 }
 
+/** Marks of a source only one answer used; the summary counts them in the same words. */
+const ONLY_KG_LABEL = 'Only with KG';
+const ONLY_PLAIN_LABEL = 'Only without KG';
+
+/** One line on how far the two retrievals differed, and how long each answer took. */
+function OverlapSummary({
+  overlap,
+  kg,
+  plain,
+}: {
+  overlap: SourceOverlap;
+  kg: Answered;
+  plain: Answered;
+}) {
+  const kgCount = kg.response.sources?.length ?? 0;
+  const plainCount = plain.response.sources?.length ?? 0;
+  if (kgCount === 0 && plainCount === 0) return null;
+
+  return (
+    <section
+      aria-label="Source overlap"
+      className="mb-6 rounded-lg border border-gray-200 bg-white px-4 py-3 shadow-sm"
+    >
+      <p className="text-sm text-gray-800">
+        <span className="font-semibold">{sharedPassagesText(overlap, kgCount, plainCount)}</span>
+        {' · '}
+        <span className="whitespace-nowrap">{`${overlap.onlyKg} only with KG`}</span>
+        {' · '}
+        <span className="whitespace-nowrap">{`${overlap.onlyPlain} only without KG`}</span>
+        {' · '}
+        {`answers in ${formatLatency(kg.latencyMs)} with KG, ${formatLatency(plain.latencyMs)} without`}
+      </p>
+      <p className="mt-1 text-xs text-gray-500">
+        Times run from sending the question to the full answer, measured in this browser. When
+        both questions run at once, a model that answers one at a time makes the other wait.
+      </p>
+    </section>
+  );
+}
+
 interface AnswerPanelProps {
   state: AnswerState | undefined;
   showKGInfo: boolean;
+  /** Per source: whether the other answer used it too (undefined until both answers are in). */
+  shared?: boolean[];
+  onlyLabel: string;
+  onlyClassName: string;
   spinnerClassName: string;
   onRetry: () => void;
 }
 
-function AnswerPanel({ state, showKGInfo, spinnerClassName, onRetry }: AnswerPanelProps) {
+function AnswerPanel({
+  state,
+  showKGInfo,
+  shared,
+  onlyLabel,
+  onlyClassName,
+  spinnerClassName,
+  onRetry,
+}: AnswerPanelProps) {
   if (!state || state.status === 'loading') {
     return (
       <div className="flex items-center justify-center h-32" role="status">
@@ -276,21 +337,41 @@ function AnswerPanel({ state, showKGInfo, spinnerClassName, onRetry }: AnswerPan
   if (state.status === 'error') {
     return <ErrorMessage title="Unable to get this answer." message={state.message} onRetry={onRetry} />;
   }
-  return <ComparisonResult response={state.response} showKGInfo={showKGInfo} />;
+  return (
+    <ComparisonResult
+      answer={state}
+      showKGInfo={showKGInfo}
+      shared={shared}
+      onlyLabel={onlyLabel}
+      onlyClassName={onlyClassName}
+    />
+  );
 }
 
 // Comparison Result Component
 interface ComparisonResultProps {
-  response: QuestionResponse;
+  answer: Answered;
   showKGInfo: boolean;
+  shared?: boolean[];
+  onlyLabel: string;
+  onlyClassName: string;
 }
 
 /** Related concepts listed by name before "and N more". */
 const RELATED_PREVIEW_COUNT = 8;
 
-function ComparisonResult({ response, showKGInfo }: ComparisonResultProps) {
+function ComparisonResult({
+  answer,
+  showKGInfo,
+  shared,
+  onlyLabel,
+  onlyClassName,
+}: ComparisonResultProps) {
+  const { response, latencyMs } = answer;
   const related = response.related_concepts ?? [];
   const hiddenRelated = related.length - RELATED_PREVIEW_COUNT;
+  const sources = response.sources ?? [];
+  const sharedCount = shared?.filter(Boolean).length;
 
   return (
     <div className="space-y-4">
@@ -325,31 +406,37 @@ function ComparisonResult({ response, showKGInfo }: ComparisonResultProps) {
         </div>
       )}
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 gap-4 pt-4 border-t border-gray-200">
-        <div>
-          <p className="text-xs text-gray-600">Retrieved Chunks</p>
-          <p className="text-lg font-semibold text-gray-900">
-            {response.retrieved_count}
-          </p>
-        </div>
-        <div>
-          <p className="text-xs text-gray-600">Concepts Used</p>
-          <p className="text-lg font-semibold text-gray-900">
-            {response.expanded_concepts?.length || 0}
-          </p>
-        </div>
-      </div>
-
-      {/* Sources Count */}
-      {response.sources && response.sources.length > 0 && (
-        <div className="pt-2">
-          <p className="text-xs text-gray-600">
-            Based on {response.sources.length} source
-            {response.sources.length > 1 ? 's' : ''} from the knowledge base
-          </p>
-        </div>
+      {/* Sources, numbered as the answer cites them */}
+      {sources.length > 0 && (
+        <ComparisonSourceList
+          sources={sources}
+          shared={shared}
+          onlyLabel={onlyLabel}
+          onlyClassName={onlyClassName}
+        />
       )}
+
+      {/* Stats */}
+      <dl className="grid grid-cols-2 sm:grid-cols-3 gap-4 pt-4 border-t border-gray-200">
+        {sharedCount !== undefined && sources.length > 0 && (
+          <div className="min-w-0">
+            <dt className="text-xs text-gray-600">Shared sources</dt>
+            <dd className="text-lg font-semibold text-gray-900">
+              {`${sharedCount} of ${sources.length}`}
+            </dd>
+          </div>
+        )}
+        <div className="min-w-0">
+          <dt className="text-xs text-gray-600">Answer time</dt>
+          <dd className="text-lg font-semibold text-gray-900">{formatLatency(latencyMs)}</dd>
+        </div>
+        {response.model && (
+          <div className="min-w-0">
+            <dt className="text-xs text-gray-600">Model</dt>
+            <dd className="break-words text-sm font-semibold text-gray-900">{response.model}</dd>
+          </div>
+        )}
+      </dl>
     </div>
   );
 }

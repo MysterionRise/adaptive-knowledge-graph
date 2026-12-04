@@ -2,7 +2,7 @@
 Learning path and prerequisite chain endpoints.
 """
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Path, Query
 from loguru import logger
@@ -33,7 +33,7 @@ class ConceptNode(BaseModel):
     name: str
     importance: float
     chapter: str | None = None
-    depth: int  # Distance from target concept
+    depth: int  # Longest PREREQ distance to the target, within max_depth
 
 
 class LearningPathResponse(BaseModel):
@@ -52,6 +52,20 @@ class PrerequisiteResponse(BaseModel):
     depth: int
 
 
+def _deepest_per_concept(rows: list[Any], depth_key: str) -> list[Any]:
+    """Keep one row per concept name: the one at its longest distance.
+
+    The queries already group per concept. This keeps the response right if a row
+    repeats. The rows keep the query's order.
+    """
+    deepest: dict[str, int] = {}
+    for index, row in enumerate(rows):
+        kept = deepest.get(row["name"])
+        if kept is None or row[depth_key] > rows[kept][depth_key]:
+            deepest[row["name"]] = index
+    return [rows[index] for index in sorted(deepest.values())]
+
+
 @router.get(
     "/learning-path/{concept_name}",
     response_model=LearningPathResponse,
@@ -65,7 +79,8 @@ async def get_learning_path(
     """
     Get the prerequisite chain for a concept.
 
-    Returns concepts in learning order (prerequisites first, target last).
+    Returns each prerequisite once, furthest from the target first (its longest
+    distance within max_depth). The target is not listed.
 
     Args:
         concept_name: Name of the target concept
@@ -80,12 +95,13 @@ async def get_learning_path(
 
         with adapter._get_session() as session:
             # Variable-length paths bounded by the validated depth (Cypher cannot
-            # parameterize the bound, so the integer is interpolated)
+            # parameterize the bound, so the integer is interpolated).
+            # One row per concept, at its longest distance within the depth limit (#351)
             result = session.run(
                 f"""
                 MATCH path = (prereq:{concept_label})-[:PREREQ*1..{max_depth:d}]->(target:{concept_label} {{name: $name}})
-                WITH prereq, length(path) as depth
-                RETURN DISTINCT
+                WITH prereq, max(length(path)) as depth
+                RETURN
                     elementId(prereq) as id,
                     prereq.name as name,
                     coalesce(prereq.importance_score, 0.5) as importance,
@@ -104,7 +120,7 @@ async def get_learning_path(
                     chapter=record["chapter"],
                     depth=record["depth"],
                 )
-                for record in result
+                for record in _deepest_per_concept(list(result), "depth")
             ]
 
         return LearningPathResponse(
@@ -134,6 +150,10 @@ async def get_prerequisites(
     """
     Get prerequisites for a concept up to N levels deep.
 
+    Each prerequisite is listed once. Its level is the longest PREREQ distance to the
+    concept within the depth limit, so level 1 means a direct prerequisite with no
+    longer chain.
+
     Each prerequisite has a ``provenance_source``. For a direct prerequisite (level 1) it
     is the source recorded on its PREREQ edge: "glossary" or "cue_phrase" from the build,
     "curated" for an edge the domain overlay merged (#211), or null when the build
@@ -152,22 +172,23 @@ async def get_prerequisites(
         concept_label = adapter._get_label("Concept")
 
         with adapter._get_session() as session:
-            # Get direct and indirect prerequisites
+            # Get direct and indirect prerequisites.
+            # One row per concept, at its longest distance within the depth limit (#351)
             result = session.run(
                 f"""
                 MATCH (target:{concept_label} {{name: $name}})
                 OPTIONAL MATCH path = (prereq:{concept_label})-[:PREREQ*1..{depth:d}]->(target)
-                WITH prereq, length(path) as level,
-                     CASE WHEN length(path) = 1
+                WITH prereq, max(length(path)) as level,
+                     head(collect(CASE WHEN length(path) = 1
                           THEN [r IN relationships(path) | r.provenance_source][0]
-                     END as provenance_source
+                     END)) as direct_source
                 WHERE prereq IS NOT NULL
-                RETURN DISTINCT
+                RETURN
                     prereq.name as name,
                     coalesce(prereq.importance_score, 0.5) as importance,
                     prereq.chapter as chapter,
                     level,
-                    provenance_source
+                    CASE WHEN level = 1 THEN direct_source END as provenance_source
                 ORDER BY level ASC, importance DESC
                 """,
                 name=concept_name,
@@ -181,7 +202,7 @@ async def get_prerequisites(
                     "level": record["level"],
                     "provenance_source": record.get("provenance_source"),
                 }
-                for record in result
+                for record in _deepest_per_concept(list(result), "level")
             ]
 
         return PrerequisiteResponse(
@@ -204,6 +225,10 @@ async def get_dependents(
     """
     Get concepts that depend on this concept (reverse prerequisites).
 
+    Each dependent is listed once. Its level is the longest PREREQ distance from the
+    concept within the depth limit, so level 1 means a direct dependent with no longer
+    chain.
+
     Args:
         concept_name: Name of the concept
         depth: Maximum depth to traverse (1-10, default 2)
@@ -216,14 +241,15 @@ async def get_dependents(
         concept_label = adapter._get_label("Concept")
 
         with adapter._get_session() as session:
-            # Get concepts that have this as a prerequisite
+            # Get concepts that have this as a prerequisite.
+            # One row per concept, at its longest distance within the depth limit (#351)
             result = session.run(
                 f"""
                 MATCH (source:{concept_label} {{name: $name}})
                 OPTIONAL MATCH path = (source)-[:PREREQ*1..{depth:d}]->(dependent:{concept_label})
-                WITH dependent, length(path) as level
+                WITH dependent, max(length(path)) as level
                 WHERE dependent IS NOT NULL
-                RETURN DISTINCT
+                RETURN
                     dependent.name as name,
                     coalesce(dependent.importance_score, 0.5) as importance,
                     dependent.chapter as chapter,
@@ -240,7 +266,7 @@ async def get_dependents(
                     "chapter": record["chapter"],
                     "level": record["level"],
                 }
-                for record in result
+                for record in _deepest_per_concept(list(result), "level")
             ]
 
         return {

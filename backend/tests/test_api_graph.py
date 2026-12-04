@@ -458,7 +458,7 @@ class TestLearningPathEndpoint:
         assert "CASE WHEN length(path) = 1" in query
         assert "[r IN relationships(path) | r.provenance_source][0]" in query
         # Computing the column is not enough: the rows above stand for what RETURN lists
-        returned = query.split("RETURN DISTINCT", 1)[1].split("ORDER BY", 1)[0]
+        returned = query.split("RETURN", 1)[1].split("ORDER BY", 1)[0]
         assert [column.split()[-1] for column in returned.split(",\n")] == [
             "name",
             "importance",
@@ -517,6 +517,120 @@ class TestLearningPathEndpoint:
 
         assert response.status_code == 503
         assert "Database connection failed" in response.json()["detail"]
+
+    def test_learning_path_lists_each_concept_once(self, client):
+        """A concept reached over several paths is listed once, at its longest distance (#351)."""
+        # The rows the old per-path query gave for "Monetary Policy" at depth 5: 15 for 9 concepts
+        per_path = [
+            ("Good", 0.9, 5),
+            ("Service", 0.8, 5),
+            ("Price", 0.7, 5),
+            ("Good", 0.9, 4),
+            ("Service", 0.8, 4),
+            ("Price", 0.7, 4),
+            ("Scarcity", 0.6, 4),
+            ("Good", 0.9, 3),
+            ("Service", 0.8, 3),
+            ("Supply", 0.6, 3),
+            ("Demand", 0.6, 3),
+            ("Price", 0.7, 2),
+            ("Inflation", 0.8, 1),
+            ("Interest Rate", 0.7, 1),
+            ("Money", 0.6, 1),
+        ]
+        rows = [
+            {"id": f"id-{name}", "name": name, "importance": imp, "chapter": None, "depth": depth}
+            for name, imp, depth in per_path
+        ]
+        adapter, session = _session_adapter(rows)
+
+        with patch(
+            "backend.app.kg.neo4j_adapter.get_neo4j_adapter", return_value=adapter
+        ) as factory:
+            response = client.get(
+                "/api/v1/learning-path/Monetary%20Policy",
+                params={"subject": "economics", "max_depth": 5},
+            )
+
+        assert response.status_code == 200
+        data = response.json()
+        steps = [(p["name"], p["depth"]) for p in data["prerequisites"]]
+        assert steps == [
+            ("Good", 5),
+            ("Service", 5),
+            ("Price", 5),
+            ("Scarcity", 4),
+            ("Supply", 3),
+            ("Demand", 3),
+            ("Inflation", 1),
+            ("Interest Rate", 1),
+            ("Money", 1),
+        ]
+        assert data["total_concepts"] == 10  # 9 distinct prerequisites + the target
+        query = " ".join(session.run.call_args.args[0].split()).lower()
+        assert "with prereq, max(length(path)) as depth" in query
+        assert "distinct" not in query
+        assert session.run.call_args.kwargs == {"name": "Monetary Policy"}
+        factory.assert_called_once_with("economics")
+
+    @pytest.mark.parametrize(
+        ("path", "params", "key", "grouping", "per_path", "expected"),
+        [
+            (
+                "/api/v1/concepts/Monetary%20Policy/prerequisites",
+                {"subject": "economics", "depth": 3},
+                "prerequisites",
+                "with prereq, max(length(path)) as level",
+                [
+                    ("Inflation", 1),
+                    ("Good", 1),
+                    ("Money", 1),
+                    ("Price", 2),
+                    ("Good", 2),
+                    ("Money", 2),
+                    ("Good", 3),
+                    ("Service", 3),
+                ],
+                [("Inflation", 1), ("Price", 2), ("Money", 2), ("Good", 3), ("Service", 3)],
+            ),
+            (
+                "/api/v1/concepts/Good/dependents",
+                {"subject": "economics", "depth": 10},
+                "dependents",
+                "with dependent, max(length(path)) as level",
+                [
+                    ("Price", 1),
+                    ("Inflation", 1),
+                    ("Monetary Policy", 1),
+                    ("Inflation", 2),
+                    ("Monetary Policy", 2),
+                    ("Monetary Policy", 3),
+                ],
+                [("Price", 1), ("Inflation", 2), ("Monetary Policy", 3)],
+            ),
+        ],
+        ids=["prerequisites", "dependents"],
+    )
+    def test_prerequisites_and_dependents_list_each_concept_once(
+        self, client, path, params, key, grouping, per_path, expected
+    ):
+        """Prerequisites and dependents list a multi-path concept once, at its longest level."""
+        rows = [
+            {"name": name, "importance": 0.5, "chapter": None, "level": level}
+            for name, level in per_path
+        ]
+        adapter, session = _session_adapter(rows)
+
+        with patch("backend.app.kg.neo4j_adapter.get_neo4j_adapter", return_value=adapter):
+            response = client.get(path, params=params)
+
+        assert response.status_code == 200
+        listed = [(c["name"], c["level"]) for c in response.json()[key]]
+        assert listed == expected
+        assert len({name for name, _ in listed}) == len(listed)
+        query = " ".join(session.run.call_args.args[0].split()).lower()
+        assert grouping in query
+        assert "distinct" not in query
 
 
 def _session_adapter(*run_results):

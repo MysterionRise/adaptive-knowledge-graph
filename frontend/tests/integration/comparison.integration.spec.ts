@@ -7,10 +7,10 @@ test.describe('Comparison Page — Integration', () => {
 
     // Default subject (us_history) should show relevant examples
     await expect(
-      page.getByText('What caused the American Revolution?')
+      page.getByText('Why did colonists protest with the Boston Tea Party?')
     ).toBeVisible({ timeout: DATA_TIMEOUT });
     await expect(
-      page.getByText('Explain the significance of the Constitution')
+      page.getByText('Why was the Spanish-American War significant for U.S. foreign policy?')
     ).toBeVisible();
   });
 
@@ -19,13 +19,13 @@ test.describe('Comparison Page — Integration', () => {
 
     // Click an example question button
     const exampleBtn = page.locator('button', {
-      hasText: 'What caused the American Revolution?',
+      hasText: 'Why did colonists protest with the Boston Tea Party?',
     });
     await exampleBtn.click();
 
     // Input should be populated
     const input = page.locator('#question');
-    await expect(input).toHaveValue('What caused the American Revolution?');
+    await expect(input).toHaveValue('Why did colonists protest with the Boston Tea Party?');
 
     // Compare button should be enabled
     const compareBtn = page.getByRole('button', { name: /Compare Approaches/i });
@@ -37,7 +37,7 @@ test.describe('Comparison Page — Integration', () => {
 
     // Verify US History examples
     await expect(
-      page.getByText('What caused the American Revolution?')
+      page.getByText('Why did colonists protest with the Boston Tea Party?')
     ).toBeVisible({ timeout: DATA_TIMEOUT });
 
     // Switch to Economics
@@ -51,7 +51,7 @@ test.describe('Comparison Page — Integration', () => {
 
     // US History example should no longer be visible
     await expect(
-      page.getByText('What caused the American Revolution?')
+      page.getByText('Why did colonists protest with the Boston Tea Party?')
     ).not.toBeVisible();
   });
 
@@ -64,7 +64,7 @@ test.describe('Comparison Page — Integration', () => {
 
     // Enter a question
     const input = page.locator('#question');
-    await input.fill('What caused the American Revolution?');
+    await input.fill('Why did colonists protest with the Boston Tea Party?');
 
     // Click Compare
     await page.getByRole('button', { name: /Compare Approaches/i }).click();
@@ -83,12 +83,19 @@ test.describe('Comparison Page — Integration', () => {
     await expect(kgPanel.getByText('Answer:')).toBeVisible({ timeout: 10_000 });
     await expect(ragPanel.getByText('Answer:')).toBeVisible({ timeout: 10_000 });
 
-    // Both panels should have "Retrieved Chunks" stats
-    await expect(kgPanel.getByText('Retrieved Chunks')).toBeVisible();
-    await expect(ragPanel.getByText('Retrieved Chunks')).toBeVisible();
+    // Both panels list their sources and show the stats of a finished comparison
+    for (const panel of [kgPanel, ragPanel]) {
+      await expect(panel.getByRole('list', { name: 'Sources' })).toBeVisible();
+      await expect(panel.getByText('Shared sources', { exact: true })).toBeVisible();
+      await expect(panel.getByText('Answer time', { exact: true })).toBeVisible();
+    }
+    await expect(page.getByRole('region', { name: 'Source overlap' })).toBeVisible();
 
-    // KG panel should show expanded concepts
-    const conceptChips = kgPanel.locator('.bg-green-100.text-green-800');
+    // KG panel should show expanded concepts. The box only appears when there are some; the
+    // chips are matched with `inline-block` because the "Only with KG" marks on sources share
+    // their colours.
+    await expect(kgPanel.getByRole('heading', { name: /^Concepts used \(\d+\):$/ })).toBeVisible();
+    const conceptChips = kgPanel.locator('.inline-block.bg-green-100.text-green-800');
     const chipCount = await conceptChips.count();
     expect(chipCount).toBeGreaterThan(0);
   });

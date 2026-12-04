@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronDown, BookOpen, RefreshCw } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
 import { describeError } from '@/lib/api-errors';
@@ -16,9 +16,24 @@ type FocusTarget = 'selected' | 'last';
 
 interface SubjectPickerProps {
   className?: string;
+  /** Horizontal position of the list under the button (default: aligned to its right edge). */
+  listboxClassName?: string;
+  /**
+   * Classes for the invisible backdrop that takes a click outside the open list and closes it.
+   * Where it is hidden (e.g. `hidden md:block`), a press outside the picker closes the list and
+   * the click reaches what it was on.
+   */
+  backdropClassName?: string;
+  /** Called with true when the subjects could not be loaded, and with false while they load. */
+  onLoadFailedChange?: (failed: boolean) => void;
 }
 
-export default function SubjectPicker({ className = '' }: SubjectPickerProps) {
+export default function SubjectPicker({
+  className = '',
+  listboxClassName = 'right-0',
+  backdropClassName = '',
+  onLoadFailedChange,
+}: SubjectPickerProps) {
   const currentSubject = useAppStore((state) => state.currentSubject);
   const setCurrentSubject = useAppStore((state) => state.setCurrentSubject);
   const themeColor = useAppStore((state) =>
@@ -28,7 +43,9 @@ export default function SubjectPicker({ className = '' }: SubjectPickerProps) {
   const [isOpen, setIsOpen] = useState(false);
 
   const listboxId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLLIElement | null>>([]);
   // Index of the option to focus when the list opens
   const focusOnOpenRef = useRef<number | null>(null);
@@ -49,6 +66,12 @@ export default function SubjectPicker({ className = '' }: SubjectPickerProps) {
     }
   }, [subjectList, currentSubject, setCurrentSubject]);
 
+  const loadFailed = !subjectsQuery.isLoading && !subjectList;
+  const reportLoadFailed = useEffectEvent((failed: boolean) => onLoadFailedChange?.(failed));
+  useEffect(() => {
+    reportLoadFailed(loadFailed);
+  }, [loadFailed]);
+
   const enabledIndexes = subjects.flatMap((subject, index) =>
     isSubjectAvailable(subject) ? [index] : []
   );
@@ -58,6 +81,33 @@ export default function SubjectPicker({ className = '' }: SubjectPickerProps) {
     if (isOpen && focusOnOpenRef.current !== null) {
       optionRefs.current[focusOnOpenRef.current]?.focus();
     }
+  }, [isOpen]);
+
+  // While the list is open: close it on a press outside the picker where the backdrop is hidden,
+  // and when the picker itself is hidden (a menu that closes, or a narrower window), so that it is
+  // not still open when the picker shows again.
+  useEffect(() => {
+    const trigger = triggerRef.current;
+    if (!isOpen || !trigger) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      // A shown backdrop takes the press
+      if (backdropRef.current?.getClientRects().length) return;
+      if (event.target instanceof Node && rootRef.current?.contains(event.target)) return;
+      setIsOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    // A hidden element has no boxes, and its size changes to 0 when it is hidden
+    const observer =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(() => {
+            if (trigger.getClientRects().length === 0) setIsOpen(false);
+          })
+        : null;
+    observer?.observe(trigger);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      observer?.disconnect();
+    };
   }, [isOpen]);
 
   const openList = (target: FocusTarget) => {
@@ -165,7 +215,7 @@ export default function SubjectPicker({ className = '' }: SubjectPickerProps) {
   }
 
   return (
-    <div className={`relative ${className}`}>
+    <div ref={rootRef} className={`relative ${className}`}>
       <button
         ref={triggerRef}
         type="button"
@@ -196,7 +246,8 @@ export default function SubjectPicker({ className = '' }: SubjectPickerProps) {
         <>
           {/* Backdrop */}
           <div
-            className="fixed inset-0 z-10"
+            ref={backdropRef}
+            className={`fixed inset-0 z-10 ${backdropClassName}`}
             onClick={() => closeList(false)}
           />
 
@@ -206,7 +257,7 @@ export default function SubjectPicker({ className = '' }: SubjectPickerProps) {
             role="listbox"
             aria-label="Subjects"
             onKeyDown={handleListKeyDown}
-            className="absolute top-full right-0 mt-1 w-64 bg-white border border-gray-200 rounded-lg shadow-lg z-20 py-1"
+            className={`absolute top-full ${listboxClassName} mt-1 w-64 bg-white border border-gray-200 rounded-lg shadow-lg z-20 py-1`}
           >
             {subjects.map((subject, index) => {
               const available = isSubjectAvailable(subject);

@@ -25,6 +25,11 @@ export interface QuestionRequest {
  * A retrieved chunk cited by `/ask` and `/ask/stream`.
  */
 export interface Source {
+  /**
+   * The chunk's id; Compare matches the two answers' sources by it. Null for a chunk without
+   * one (window retrieval merges chunks), absent from older backends.
+   */
+  id?: string | null;
   /** Preview of the chunk text (first 200 characters). */
   text: string;
   /** "<chapter> - <section>", or the section alone outside chapters. */
@@ -206,8 +211,9 @@ export interface SubjectTheme {
 // =============================================================================
 
 /**
- * A prerequisite of the target concept. `depth` is the number of PREREQ steps between the
- * prerequisite and the target (1 = direct prerequisite).
+ * A prerequisite of the target concept, listed once. `depth` is the longest number of PREREQ
+ * steps between the prerequisite and the target, within the requested depth (1 = direct
+ * prerequisite only).
  */
 export interface LearningPathConcept {
   id: string;
