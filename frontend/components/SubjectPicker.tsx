@@ -16,9 +16,14 @@ type FocusTarget = 'selected' | 'last';
 
 interface SubjectPickerProps {
   className?: string;
+  /** Horizontal position of the list under the button (default: aligned to its right edge). */
+  listboxClassName?: string;
 }
 
-export default function SubjectPicker({ className = '' }: SubjectPickerProps) {
+export default function SubjectPicker({
+  className = '',
+  listboxClassName = 'right-0',
+}: SubjectPickerProps) {
   const currentSubject = useAppStore((state) => state.currentSubject);
   const setCurrentSubject = useAppStore((state) => state.setCurrentSubject);
   const themeColor = useAppStore((state) =>
@@ -206,7 +211,7 @@ export default function SubjectPicker({ className = '' }: SubjectPickerProps) {
             role="listbox"
             aria-label="Subjects"
             onKeyDown={handleListKeyDown}
-            className="absolute top-full right-0 mt-1 w-64 bg-white border border-gray-200 rounded-lg shadow-lg z-20 py-1"
+            className={`absolute top-full ${listboxClassName} mt-1 w-64 bg-white border border-gray-200 rounded-lg shadow-lg z-20 py-1`}
           >
             {subjects.map((subject, index) => {
               const available = isSubjectAvailable(subject);

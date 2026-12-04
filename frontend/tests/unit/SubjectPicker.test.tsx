@@ -191,6 +191,22 @@ describe('SubjectPicker Component', () => {
 
       expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     });
+
+    it('aligns the listbox to the right edge of the button by default', async () => {
+      await renderPicker();
+      fireEvent.click(trigger());
+
+      expect(screen.getByRole('listbox')).toHaveClass('right-0');
+    });
+
+    it('places the listbox with the given classes', async () => {
+      render(<SubjectPicker listboxClassName="left-0 md:left-auto md:right-0" />);
+      fireEvent.click(await screen.findByRole('button', { name: /Subject:/ }));
+
+      const listbox = screen.getByRole('listbox');
+      expect(listbox).toHaveClass('left-0', 'md:left-auto', 'md:right-0');
+      expect(listbox.classList).not.toContain('right-0');
+    });
   });
 
   describe('Keyboard', () => {
