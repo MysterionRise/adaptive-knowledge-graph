@@ -154,6 +154,14 @@ async def get_prerequisites(
     concept within the depth limit, so level 1 means a direct prerequisite with no
     longer chain.
 
+    Each prerequisite has a ``provenance_source``: the source recorded on its direct
+    PREREQ edge to the concept. It is "glossary" or "cue_phrase" from the build,
+    "curated" for an edge the domain overlay merged (#211), or null when the build
+    recorded none. The source follows the direct edge whatever the level, so a direct
+    prerequisite that a longer chain puts at level 2 or more keeps its edge's source.
+    A prerequisite that reaches the concept only over longer chains has a null source:
+    no single edge stands for it.
+
     Args:
         concept_name: Name of the concept
         depth: Maximum depth to traverse (1-10, default 2)
@@ -167,18 +175,24 @@ async def get_prerequisites(
 
         with adapter._get_session() as session:
             # Get direct and indirect prerequisites.
-            # One row per concept, at its longest distance within the depth limit (#351)
+            # One row per concept, at its longest distance within the depth limit (#351).
+            # The source is collected from the one-edge paths inside that grouping, so it
+            # is the direct edge's at any level and adds no rows (#211)
             result = session.run(
                 f"""
                 MATCH (target:{concept_label} {{name: $name}})
                 OPTIONAL MATCH path = (prereq:{concept_label})-[:PREREQ*1..{depth:d}]->(target)
-                WITH prereq, max(length(path)) as level
+                WITH prereq, max(length(path)) as level,
+                     head(collect(CASE WHEN length(path) = 1
+                                       THEN relationships(path)[0].provenance_source
+                                  END)) as provenance_source
                 WHERE prereq IS NOT NULL
                 RETURN
                     prereq.name as name,
                     coalesce(prereq.importance_score, 0.5) as importance,
                     prereq.chapter as chapter,
-                    level
+                    level,
+                    provenance_source
                 ORDER BY level ASC, importance DESC
                 """,
                 name=concept_name,
@@ -190,6 +204,7 @@ async def get_prerequisites(
                     "importance": float(record["importance"]),
                     "chapter": record["chapter"],
                     "level": record["level"],
+                    "provenance_source": record.get("provenance_source"),
                 }
                 for record in _deepest_per_concept(list(result), "level")
             ]
