@@ -239,6 +239,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   On the seeded books, US History swaps "World War" and "Townshend" for "World
   War I" and "World War II"; Economics keeps the same 200 concepts. Four
   pending golden cases cover the world wars, the end of the Cold War and GDP.
+- Learning paths, `/concepts/{c}/prerequisites` and `/concepts/{c}/dependents`
+  listed a concept once for each path length that reached it
+  ([#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351)).
+  "Monetary Policy" at depth 5 gave 15 entries for 9 concepts. Each concept now
+  comes back once, at its longest distance within the depth limit, and
+  `total_concepts` counts distinct concepts. A direct prerequisite that is also
+  reached over a longer chain now shows the longer level. The Learning Path
+  view keys steps by concept id and drops repeats, so React no longer warns
+  about duplicate keys.
 - Hosted Claude 5.x models through Anthropic's OpenAI-compatible endpoint
   answered every request with HTTP 400 ("`temperature` is deprecated for this
   model"), so answers, quizzes, recommendations and graph queries all failed
@@ -249,6 +258,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`deepmerge`, `glob`, `minimatch`) have no fix the tooling can use and are
   allowlisted in `frontend/osv-scanner.toml` until 2027-01-31
   ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)).
+- Logged errors no longer write the caller's `X-API-Key` to the logs
+  ([#370](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/370)).
+  Tracebacks showed the value of every variable on each line, request headers
+  included, on standard output, in `logs/error.log` and, with `DEBUG=true`, in
+  `logs/debug.log`. They now show the code lines only, also in debug mode, and
+  the frames above the one that caught the error appear only with
+  `DEBUG=true`. `LOGURU_DIAGNOSE` and `LOGURU_BACKTRACE` no longer change this.
+  A test checks that a rejected key stays out of the logs too.
 - The `braces` entry is gone from `frontend/osv-scanner.toml`
   ([#166](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/166)).
   GitHub withdrew GHSA-vfj7-8cjw-p6xm on 23 October 2026 as not practically
