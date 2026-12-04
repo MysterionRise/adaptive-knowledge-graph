@@ -7,10 +7,12 @@ Tests cover:
 - Error handling (content not found 404, invalid LLM output 502, LLM outage 503)
 - Adaptive quizzes and post-quiz recommendations
 - The decision record in the adaptive quiz and target-difficulty responses (#306)
+- Topics without a letter or digit (422) and topics no retrieved chunk is about (404) (#347)
 """
 
 import json
 import math
+import random
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -23,9 +25,11 @@ from backend.app.core.exceptions import (
     QuizGenerationError,
 )
 from backend.app.core.settings import settings
+from backend.app.core.subjects import get_subject
 from backend.app.main import app
 from backend.app.student.models import ConceptMastery, StudentProfile, TargetDifficultyResponse
 from backend.app.student.policy import BandPolicyV1, DecisionRecord
+from backend.app.student.quiz_generator import QuizGenerator
 from backend.app.student.student_service import StudentService
 from backend.app.ui_payloads.quiz import Quiz, QuizOption, QuizQuestion
 from backend.app.ui_payloads.recommendations import MAX_QUESTION_RESULTS, RecommendationResponse
@@ -504,6 +508,185 @@ class TestQuizInputValidation:
         assert "<img" not in response.text
         assert response.json()["detail"][0]["loc"] == ["query", "topic"]
         mock_quiz_generator.generate_from_topic.assert_not_called()
+
+    @pytest.mark.parametrize("path", QUIZ_PATHS)
+    @pytest.mark.parametrize(
+        "topic",
+        ["\u200b\u200b", "\u200b", "\u200d", "\ufeff", "\u2060", "!!!", " \u200b - ? "],
+        ids=["two-zero-width-spaces", "zero-width-space", "zero-width-joiner", "bom", "word-joiner"]
+        + ["punctuation", "mixed"],
+    )
+    def test_topic_without_a_letter_or_digit_is_422_without_echo(
+        self, client, mock_quiz_generator, student_service_stub, path, topic
+    ):
+        """Zero-width characters are not whitespace, so stripping does not empty them (#347)."""
+        with patch(
+            "backend.app.api.routes.quiz.get_quiz_generator", return_value=mock_quiz_generator
+        ) as factory:
+            response = client.post(path, params={"topic": topic})
+
+        assert response.status_code == 422
+        error = response.json()["detail"][0]
+        assert error["loc"] == ["query", "topic"]
+        assert error["msg"] == "Value error, topic must contain a letter or a digit"
+        assert "input" not in error
+        assert topic not in response.text
+        factory.assert_not_called()
+        student_service_stub.get_target_difficulty.assert_not_called()
+
+    @pytest.mark.parametrize("path", QUIZ_PATHS)
+    @pytest.mark.parametrize("topic", ["", "   "], ids=["empty", "whitespace"])
+    def test_blank_topic_is_422_on_both_routes(
+        self, client, mock_quiz_generator, student_service_stub, path, topic
+    ):
+        with patch(
+            "backend.app.api.routes.quiz.get_quiz_generator", return_value=mock_quiz_generator
+        ) as factory:
+            response = client.post(path, params={"topic": topic})
+
+        assert response.status_code == 422
+        factory.assert_not_called()
+        student_service_stub.get_target_difficulty.assert_not_called()
+
+    @pytest.mark.parametrize("topic", ["1812", "É", "WW2"])
+    def test_topic_with_one_letter_or_digit_is_accepted(self, client, mock_quiz_generator, topic):
+        with patch(
+            "backend.app.api.routes.quiz.get_quiz_generator", return_value=mock_quiz_generator
+        ):
+            response = client.post("/api/v1/quiz/generate", params={"topic": topic})
+
+        assert response.status_code == 200
+        mock_quiz_generator.generate_from_topic.assert_called_once_with(topic, 3)
+
+
+# Chunks hybrid retrieval returned for unrelated topics in the QA pass (#347)
+UNRELATED_CHUNKS = [
+    {
+        "id": "chunk_hiroshima",
+        "text": "On August 6, 1945, the B-29 Enola Gay dropped an atomic bomb on Hiroshima.",
+        "section": "The Atomic Bomb",
+        "module_title": "Victory in the Pacific",
+    },
+    {
+        "id": "chunk_reconstruction",
+        "text": "Freedpeople told a congressional committee about the violence they faced.",
+        "section": "Radical Reconstruction",
+        "module_title": "The Collapse of Reconstruction",
+    },
+]
+INDIFFERENCE_CHUNK = {
+    "id": "chunk_indifference",
+    "text": "An indifference curve shows the combinations of two goods that give a consumer "
+    "the same utility.",
+    "section": "Indifference Curves",
+    "module_title": "Indifference Curves",
+}
+ON_TOPIC_CHUNK = {
+    "id": "chunk_revolution",
+    "text": "The American Revolution began at Lexington and Concord in April 1775.",
+    "section": "The Road to Independence",
+    "module_title": "The Outbreak of the Revolution",
+}
+ON_TOPIC_REPLY = json.dumps(
+    {
+        "questions": [
+            {
+                "text": "Where did the American Revolution begin?",
+                "options": [
+                    {"id": "a", "text": "Lexington and Concord"},
+                    {"id": "b", "text": "Yorktown"},
+                    {"id": "c", "text": "Saratoga"},
+                    {"id": "d", "text": "Trenton"},
+                ],
+                "correct_option_id": "a",
+                "explanation": "The first shots were fired at Lexington and Concord in 1775.",
+                "difficulty": "easy",
+                "difficulty_score": 0.2,
+            }
+        ]
+    }
+)
+
+
+@pytest.fixture
+def real_quiz_generators():
+    """Real QuizGenerators per subject with a stub LLM and stub retrievers, served to the routes.
+
+    Yields the LLM stub and the retriever stub of each subject.
+    """
+    with (
+        patch("backend.app.student.quiz_generator.get_llm_client") as get_llm_client,
+        patch("backend.app.student.quiz_generator.get_retriever") as get_retriever,
+    ):
+        llm = AsyncMock()
+        llm.generate.return_value = ON_TOPIC_REPLY
+        get_llm_client.return_value = llm
+        retrievers = {"us_history": MagicMock(), "economics": MagicMock()}
+        get_retriever.side_effect = lambda subject_id: retrievers[subject_id]
+        generators = {
+            subject_id: QuizGenerator(subject_id=subject_id, rng=random.Random(0))
+            for subject_id in retrievers
+        }
+
+    def factory(subject_id=None):
+        return generators[get_subject(subject_id).id]
+
+    with patch("backend.app.api.routes.quiz.get_quiz_generator", side_effect=factory):
+        yield llm, retrievers
+
+
+@pytest.mark.unit
+class TestQuizTopicFloor:
+    """With a real QuizGenerator, a topic no retrieved chunk is about gets the 404 (#347)."""
+
+    @pytest.mark.parametrize("path", QUIZ_PATHS)
+    @pytest.mark.parametrize("topic", ["banana", "qwzx plorf vrmm"])
+    def test_unrelated_topic_is_404(
+        self, client, student_service_stub, real_quiz_generators, path, topic
+    ):
+        llm, retrievers = real_quiz_generators
+        retrievers["us_history"].retrieve.return_value = UNRELATED_CHUNKS
+
+        response = client.post(path, params={"topic": topic, "subject": "us_history"})
+
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Topic not found or no content available"
+        llm.generate.assert_not_awaited()
+
+    @pytest.mark.parametrize("path", QUIZ_PATHS)
+    def test_a_topic_sharing_one_word_with_the_chunk_is_404(
+        self, client, student_service_stub, real_quiz_generators, path
+    ):
+        """The QA pass got a quiz on indifference curves for "Laffer Curve"."""
+        llm, retrievers = real_quiz_generators
+        retrievers["economics"].retrieve.return_value = [INDIFFERENCE_CHUNK]
+
+        response = client.post(path, params={"topic": "Laffer Curve", "subject": "economics"})
+
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Topic not found or no content available"
+        llm.generate.assert_not_awaited()
+
+    @pytest.mark.parametrize("path", QUIZ_PATHS)
+    def test_a_topic_the_chunks_are_about_gets_a_quiz(
+        self, client, student_service_stub, real_quiz_generators, path
+    ):
+        """Control: an unrelated chunk ranked first is skipped, the on-topic one is used."""
+        llm, retrievers = real_quiz_generators
+        retrievers["us_history"].retrieve.return_value = [*UNRELATED_CHUNKS, ON_TOPIC_CHUNK]
+
+        response = client.post(
+            path, params={"topic": "The American Revolution", "subject": "us_history"}
+        )
+
+        assert response.status_code == 200, response.text
+        question = response.json()["questions"][0]
+        assert question["source_chunk_id"] == "chunk_revolution"
+        options = {option["id"]: option["text"] for option in question["options"]}
+        assert options[question["correct_option_id"]] == "Lexington and Concord"
+        prompt = llm.generate.await_args.kwargs["prompt"]
+        assert "TOPIC: The American Revolution" in prompt
+        assert ON_TOPIC_CHUNK["text"] in prompt
 
 
 @pytest.mark.unit

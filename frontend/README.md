@@ -54,7 +54,8 @@ Restart the dev server after changing environment variables.
 | `/about` | Project overview and attribution |
 
 A shared navigation bar (Graph, AI Tutor, Compare, Assessment, Demo Status,
-About) appears on every page. Unknown URLs show a "Page not found" page, and an
+About) appears on every page. Below 768 px the links and the subject picker
+open from a **Menu** button. Unknown URLs show a "Page not found" page, and an
 unexpected error shows an error page with **Try again**.
 
 ## Key UI surfaces
