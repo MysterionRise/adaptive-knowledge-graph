@@ -1257,6 +1257,119 @@ class TestRescore:
 
 
 # ---------------------------------------------------------------------------
+# Reports with and without a warm-up (#352)
+# ---------------------------------------------------------------------------
+
+# What evaluate_rag records under "warmup": a cold lookup that failed, the retry that worked,
+# and a subject whose warm-up got an error. None of it is scored.
+WARMUP = [
+    {
+        "subject": "us_history",
+        "case_id": "c1",
+        "status_code": 200,
+        "latency_ms": 5491.8,
+        "kg_expansion_status": "failed",
+    },
+    {
+        "subject": "us_history",
+        "case_id": "c1",
+        "status_code": 200,
+        "latency_ms": 54.0,
+        "kg_expansion_status": "ok",
+    },
+    {
+        "subject": "economics",
+        "case_id": "c2",
+        "status_code": 503,
+        "latency_ms": 12.0,
+        "kg_expansion_status": None,
+    },
+]
+
+COMMITTED_REPORTS = sorted(Path("docs/evals/history").glob("*.json")) + [
+    Path("docs/evals/latest.json")
+]
+
+
+def _warmed(report: dict[str, Any]) -> dict[str, Any]:
+    warmed = copy.deepcopy(report)
+    warmed["warmup"] = copy.deepcopy(WARMUP)
+    return warmed
+
+
+class TestReportsWithAWarmUp:
+    """The ``warmup`` key is additive (schema 2): the readers judge a report by its cases.
+
+    Reports written before #352 have no ``warmup``; reports written after it have one, also
+    when a warm-up request failed. Both must pass the same gates and compare with each other.
+    """
+
+    def test_the_demo_gate_and_status_page_judge_the_cases_only(self, tmp_path, monkeypatch):
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(f'[tool.poetry]\nversion = "{SERVER_PROVENANCE["app_version"]}"\n')
+        monkeypatch.setattr(check_demo_eval, "PYPROJECT", pyproject)
+        plain, warmed = _report(), _warmed(_report())
+
+        assert eval_report.report_errors(warmed) == eval_report.report_errors(plain) == []
+        plain_path = _write(tmp_path, plain, "plain.json")
+        warmed_path = _write(tmp_path, warmed, "warmed.json")
+        assert check_demo_eval.validate_report(warmed_path, 1) == plain["summary"]
+
+        from backend.app.api.routes import demo
+
+        status = demo._latest_eval_status(warmed_path)
+        assert status.status == "ok", status.message
+        assert status == demo._latest_eval_status(plain_path)
+
+    def test_reports_with_and_without_a_warm_up_compare(self, tmp_path, capsys):
+        plain, warmed = _report(), _warmed(_report())
+        assert compare_evals.compare(plain, warmed) == compare_evals.compare(plain, _report())
+        assert compare_evals.compare(warmed, plain) == compare_evals.compare(_report(), plain)
+        assert compare_evals.compare(warmed, plain)["failures"] == []
+
+        base = _write(tmp_path, plain, "base.json")
+        head = _write(tmp_path, warmed, "head.json")
+        assert compare_evals.main([str(base), str(head)]) == 0
+        assert "- PASS" in capsys.readouterr().out
+
+    def test_rescoring_keeps_the_warm_up_and_changes_no_metric(self):
+        report = _warmed(_fixture_report())
+        cases, sha = rescore_eval.load_cases(FIXTURE_CASES)
+        rescored = rescore_eval.rescore_report(
+            report, cases, cases_path=str(FIXTURE_CASES), cases_sha256=sha
+        )
+        assert rescored["warmup"] == WARMUP
+        assert rescored["summary"] == report["summary"]
+        assert rescore_eval.changes(report, rescored) == {"summary": [], "results": []}
+
+    def test_committed_reports_are_judged_and_compared_alike_with_a_warm_up(self):
+        """Adding the key to any committed report changes no verdict and no comparison.
+
+        The committed reports need not be demo-ready (a development tree may hold stale
+        evidence); only the effect of the key is checked.
+        """
+        assert len(COMMITTED_REPORTS) > 1
+        latest = json.loads(COMMITTED_REPORTS[-1].read_text(encoding="utf-8"))
+        for path in COMMITTED_REPORTS:
+            report = json.loads(path.read_text(encoding="utf-8"))
+            assert "warmup" not in report, path.name
+            warmed = _warmed(report)
+            for allow_partial in (False, True):
+                assert eval_report.report_errors(
+                    warmed, allow_partial=allow_partial
+                ) == eval_report.report_errors(report, allow_partial=allow_partial), path.name
+            assert check_demo_eval.checkout_errors(warmed) == check_demo_eval.checkout_errors(
+                report
+            ), path.name
+            assert compare_evals.compare(latest, warmed) == compare_evals.compare(latest, report), (
+                path.name
+            )
+            assert compare_evals.compare(warmed, latest) == compare_evals.compare(report, latest), (
+                path.name
+            )
+
+
+# ---------------------------------------------------------------------------
 # Paired counts in reports and comparisons (#203)
 # ---------------------------------------------------------------------------
 
