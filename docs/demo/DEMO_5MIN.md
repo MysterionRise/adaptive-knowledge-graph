@@ -24,6 +24,9 @@ make demo-eval
 make demo-client-check
 ```
 
+The check asks this script's question and quiz topic and checks what the
+answers say ([scripted_questions.yaml](scripted_questions.yaml)).
+
 Decide which model answers before `make run-api` (see the
 [Model section of the 30-minute script](CLIENT_DEMO_30MIN.md#model)); the
 evaluation above runs in local mode either way.

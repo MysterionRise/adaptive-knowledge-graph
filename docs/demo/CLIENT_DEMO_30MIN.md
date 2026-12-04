@@ -25,6 +25,11 @@ make demo-eval
 make demo-client-check
 ```
 
+The check asks this script's questions and quiz topics and checks what the
+answers say. They are listed, with the rules, in
+[scripted_questions.yaml](scripted_questions.yaml): change a question there
+when you change it here.
+
 After the check passes, capture screenshots and a short recording with the
 [asset capture checklist](DEMO_ASSET_CAPTURE.md).
 
@@ -96,11 +101,11 @@ Ask:
 What was the Stamp Act and how did it lead to colonial resistance?
 ```
 
-Then, if time allows, the broader question (it pulls in more tangential
-passages, which is a good moment to show the sources):
+Then, if time allows, a follow-up from the same chapter (a good moment to
+show the sources):
 
 ```text
-What caused the American Revolution?
+Why did colonists protest with the Boston Tea Party?
 ```
 
 Show:

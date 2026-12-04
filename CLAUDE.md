@@ -105,6 +105,7 @@ Defaults work without a `.env`; copy `.env.example` to `.env` to override. Key v
 - `GIT_SHA` - commit reported by `/api/v1/demo/provenance` (`make run-api` and `scripts/compose.sh` set it from git; default `unknown`)
 - `RERANKER_ENABLED=false` - set `true` to enable the cross-encoder reranker
 - `STUDENT_PROFILES_DB` - SQLite learner store (the only backend); `STUDENT_VALIDATE_CONCEPTS=true` rejects mastery updates for concepts not in the subject's graph
+- `QUIZ_TOPIC_MIN_TERM_COVERAGE=0.75` - share of a quiz topic's content words a retrieved chunk must contain to be the quiz's base (`backend/app/student/quiz_generator.py`); no such chunk among the candidates is a 404
 - `RATE_LIMIT_DEFAULT` (`100/minute`, `;`-separated for several) - every route except the health checks, per client and endpoint, counted before auth; `RATE_LIMIT_ASK`, `RATE_LIMIT_QUIZ`, `RATE_LIMIT_GRAPH`, `RATE_LIMIT_GRAPH_QUERY`, `RATE_LIMIT_STUDENT_WRITE`, `RATE_LIMIT_RECOMMENDATIONS` - stricter per-route limits
 
 Removed backend settings (ignored if still present in an old `.env`): `API_HOST`, `API_PORT`, `LLM_LOCAL_BACKEND`, `LLM_MAX_CONTEXT`, `RERANKER_TOP_K`, `RAG_FINAL_TOP_K`, `STUDENT_IRT_ENABLED`, `STUDENT_STORAGE_BACKEND`, `PRIVACY_NO_TRACKING`, `GRAPH_COMPUTE_CENTRALITY`, `GRAPH_COMPUTE_COMMUNITIES`. (`API_HOST`/`API_PORT` are still read by `make run-api` and Compose, not by the app.)

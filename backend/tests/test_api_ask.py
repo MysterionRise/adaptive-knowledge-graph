@@ -216,10 +216,11 @@ class TestAskEndpoint:
         assert len(data["sources"][0]["text"]) == 203
 
     def test_ask_sources_name_chapter_and_section(self, client, mock_llm_client):
-        """Each source carries its module title, chapter and section; never the module id."""
+        """Each source carries its chunk id, module title, chapter and section; no module id."""
         retriever = MagicMock()
         retriever.retrieve.return_value = [
             {
+                "id": "m50023_4",
                 "text": "The Stamp Act taxed printed paper.",
                 "module_id": "m50023",
                 "module_title": "Imperial Reforms and Colonial Protests, 1763-1774 - The Stamp Act",
@@ -242,6 +243,7 @@ class TestAskEndpoint:
         assert response.status_code == 200
         first, second = response.json()["sources"]
         assert first == {
+            "id": "m50023_4",
             "text": "The Stamp Act taxed printed paper.",
             "module_title": "Imperial Reforms and Colonial Protests, 1763-1774 - The Stamp Act",
             "chapter": "Imperial Reforms and Colonial Protests, 1763-1774",
@@ -249,6 +251,28 @@ class TestAskEndpoint:
             "score": 0.9,
         }
         assert second["chapter"] is None and second["section"] is None
+        # A chunk without an id (an old index) still gets the key, as null
+        assert second["id"] is None
+
+    @pytest.mark.parametrize("path", ["/api/v1/ask", "/api/v1/retrieve"])
+    def test_sources_carry_the_chunk_id_in_prompt_order(self, client, ask_services, path):
+        """Each source has its chunk's id, listed in the order the prompt numbers it (#358).
+
+        Compare matches the sources of two answers by id, and [n] in an answer cites the n-th
+        source, so the list must keep the context's order.
+        """
+        response = client.post(
+            path, json={"question": "What is photosynthesis?", "use_kg_expansion": False}
+        )
+
+        assert response.status_code == 200
+        sources = response.json()["sources"]
+        chunks = ask_services.retriever.retrieve.return_value
+        assert [source["id"] for source in sources] == ["chunk_001", "chunk_002", "chunk_003"]
+        assert [source["text"] for source in sources] == [chunk["text"] for chunk in chunks]
+        if path == "/api/v1/ask":
+            answer_kwargs = ask_services.llm.answer_question.await_args.kwargs
+            assert answer_kwargs["context"] == [chunk["text"] for chunk in chunks]
 
     def test_ask_kg_expansion_failure_continues(
         self,

@@ -158,6 +158,32 @@ class TestStreamingProtocol:
         assert metadata["sources"][0]["chapter"] == "Ch1"
         assert metadata["sources"][0]["section"] == "S1"
 
+    def test_stream_sources_carry_the_chunk_id_in_prompt_order(self, client, mock_retriever):
+        """The metadata event's sources have their chunks' ids, in the prompt's order (#358)."""
+        received: dict = {}
+
+        async def stream(*args, **kwargs):
+            received.update(kwargs)
+            yield "answer"
+
+        mock_llm = MagicMock(model_name="test-model", answer_question_stream=stream)
+
+        with (
+            patch("backend.app.api.routes.ask.get_retriever", return_value=mock_retriever),
+            patch("backend.app.api.routes.ask.get_llm_client", return_value=mock_llm),
+        ):
+            response = client.post(
+                "/api/v1/ask/stream",
+                json={"question": "What is photosynthesis?", "use_kg_expansion": False},
+            )
+
+        assert response.status_code == 200
+        sources = _parse_sse_events(response.text)[0]["sources"]
+        chunks = mock_retriever.retrieve.return_value
+        assert [source["id"] for source in sources] == ["chunk_001", "chunk_002", "chunk_003"]
+        assert received["context"] == [chunk["text"] for chunk in chunks]
+        assert [source["text"] for source in sources] == received["context"]
+
     def test_stream_empty_tokens(self, client, mock_retriever):
         """A stream with no tokens reports an empty-answer error before [DONE]."""
         mock_llm = self._mock_stream([])
