@@ -276,7 +276,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (a refusal or hedge phrase listed there, or a sentence that the refusal
   heuristic of `scripts/evaluate_rag.py` flags; an answer that only names the
   context, as in "Based on the provided context, ...", passes, as in the
-  evaluation since 0.3.0), the expected terms and
+  evaluation since 0.3.0, and so does a hedge in a wording that neither the
+  list nor the heuristic knows), the expected terms and
   sections, fewer than half of the sources from "Further Reading" or review
   questions, and quiz questions that name their topic and do not refer to "the
   text", "the passage" or "the provided context". Each failure names the

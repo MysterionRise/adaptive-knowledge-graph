@@ -150,19 +150,31 @@ quiz:
 # A chat answer that uses one of these refuses or hedges. The first group is the refusal
 # wording that #340 ("the passages don't contain enough information", "the provided passages
 # do not explain") and #361 ("doesn't contain enough information") quote, with its other
-# forms, and common hedges. The second comes from the hedges in the answers recorded in
-# docs/evals/history, with their contracted forms.
+# forms, and common hedges. The others come from the hedges in the answers recorded in
+# docs/evals/history.
 #
 # Naming the context is not a refusal, so "the provided context", "the given context" and "the
 # provided text" are not listed on their own. The subject prompts tell the model to answer from
 # "the provided context", and good answers say "Based on the provided context, ..."; the
-# evaluation's refusal heuristic has not counted that since v0.3.0 (#202). A chat answer fails
-# only when it says the context does not hold the answer ("the provided context does not
-# mention ..."). Saying what the book does not claim is not a hedge either, so "the textbook
-# does not" and a bare "does not provide" are not listed: recorded answers say "the textbook
-# does not suggest that budget deficits are always harmful" and "it does not provide a
-# one-sided view of imperialism". Quiz text is different: a learner never sees the context, so
-# the unseen-text phrases below include it.
+# evaluation's refusal heuristic has not counted that since v0.3.0 (#202). An answer that names
+# the context still fails on a listed phrase or on the heuristic: "the provided context does
+# not mention ...", "based on the provided context, it is not possible to determine ...".
+#
+# Two recorded good answers say what the book does not claim, and the list is narrowed for
+# these two alone:
+# - "it does not provide a one-sided view of imperialism": "does not provide" is listed only
+#   with the words that name what is missing in the recorded hedges ("a clear", "any",
+#   "specific" and the others below). So a hedge in another form passes, such as "it does not
+#   provide a thorough account of ..." or "it doesn't provide ...".
+# - "the textbook does not suggest that budget deficits are always harmful": "textbook does
+#   not" is not listed. Every other recorded sentence with it fails on another phrase or on the
+#   heuristic ("the textbook does not mention ...").
+# The same claim about the text, the context or the passage still fails: "the text does not
+# suggest that ..." on "text does not", and the recorded "the provided context does not support
+# the claim that markets always work perfectly" on "context does not" and on the heuristic.
+#
+# Quiz text is different: a learner never sees the context, so the unseen-text phrases below
+# include it.
 #
 # The check also fails a chat answer with a sentence that the refusal heuristic of
 # `scripts/evaluate_rag.py` flags (`_looks_like_refusal`). It catches other wordings, such as
@@ -179,14 +191,25 @@ refusal_phrases:
   - "passage doesn't"
   - "I don't have enough"
   - "I do not have enough"
-  # "does not provide" only with what is missing (see above)
+  # "does not provide" with what is missing, in the forms of the recorded hedges (see above)
   - "does not provide information"
-  - "does not provide specific information"
-  - "does not provide further information"
-  - "does not provide enough information"
   - "does not provide details"
-  - "does not provide a detailed explanation"
-  # Recorded in docs/evals/history
+  - "does not provide specific"
+  - "does not provide more specific"
+  - "does not provide explicit"
+  - "does not provide further"
+  - "does not provide enough"
+  - "does not provide any"
+  - "does not provide a clear"
+  - "does not provide a comprehensive"
+  - "does not provide a detailed"
+  - "does not provide a more detailed"
+  - "does not provide a specific"
+  - "does not provide a direct"
+  - "does not provide the exact"
+  - "does not provide the specific"
+  - "does not provide personal tax"
+  # Recorded in docs/evals/history, with contracted forms
   - "context does not"
   - "context doesn't"
   - "context provided does not"
@@ -197,7 +220,11 @@ refusal_phrases:
   - "does not directly address"
   - "there is no mention"
   - "not explicitly defined in the provided context"
-  - "not explicitly stated in the provided context"
+  - "not explicitly stated"
+  - "is not fully addressed"
+  - "not possible to determine"
+  - "no answer to be found"
+  - "would not be based on the provided context"
   - "unable to provide"
   - "broader historical knowledge"
 

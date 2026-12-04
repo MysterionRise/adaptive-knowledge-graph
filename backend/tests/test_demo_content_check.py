@@ -42,7 +42,7 @@ from scripts.demo_content_check import (
     parse_script,
     refusal_sentence,
 )
-from scripts.evaluate_rag import _looks_like_refusal
+from scripts.evaluate_rag import _SENTENCE_BREAK_RE, _looks_like_refusal
 
 pytestmark = pytest.mark.unit
 
@@ -618,6 +618,147 @@ def test_a_recorded_hedge_that_the_heuristic_misses_fails(script, report, case_i
 
     assert _rules(failures) == {RULE_REFUSAL}
     _assert_named(failures, response["question"])
+
+
+# Hedges in the shapes of recorded ones, as starter answers. For a while the gate passed them:
+# "does not provide" was listed only with "information", "details" and "a detailed
+# explanation", and naming the context no longer failed on its own.
+@pytest.mark.parametrize(
+    "hedge",
+    [
+        "The context mentions the Harlem Renaissance as a flowering of African American "
+        "literature, music and art in the 1920s, but it does not provide a clear explanation of "
+        "why it was important.",
+        "It names the Harlem Renaissance, but it does not provide any information about why it "
+        "was important.",
+        "It names the Harlem Renaissance, but it does not provide a comprehensive overview of "
+        "its importance.",
+        "It names the Harlem Renaissance, but does not provide a specific reason for its "
+        "importance.",
+        "Based on the provided context, it is not possible to determine why the Harlem "
+        "Renaissance was important.",
+        "There is no answer to be found in the provided context.",
+        "Based on the provided context, the question of why the Harlem Renaissance was important "
+        "is not fully addressed.",
+        "I can explain its importance from general knowledge, but it would not be based on the "
+        "provided context.",
+        "The reasons for its importance are not explicitly stated.",
+    ],
+)
+def test_a_hedge_in_a_recorded_shape_fails_a_starter(script, hedge):
+    starter = "What was the Harlem Renaissance and why was it important?"
+
+    failures = check_chat_starter(starter, {"answer": f"{hedge}\n\n{ATTRIBUTION}"}, script)
+
+    assert _rules(failures) == {RULE_REFUSAL}
+    _assert_named(failures, starter)
+
+
+# The refusal phrases of the questions file before the gate stopped failing answers that only
+# name the context. "the provided context", "the given context", "the provided text", a bare
+# "does not provide" and "textbook does not" were listed then.
+BROAD_REFUSAL_PHRASES = (
+    "doesn't contain enough information",
+    "does not contain enough information",
+    "don't contain enough information",
+    "do not contain enough information",
+    "not enough information",
+    "passages don't",
+    "passages do not",
+    "passage doesn't",
+    "I don't have enough",
+    "I do not have enough",
+    "the provided context",
+    "does not provide",
+    "context does not",
+    "context doesn't",
+    "context provided does not",
+    "text does not",
+    "text doesn't",
+    "textbook does not",
+    "passage does not",
+    "does not directly answer",
+    "does not directly address",
+    "there is no mention",
+    "the given context",
+    "the provided text",
+    "unable to provide",
+    "broader historical knowledge",
+)
+
+# The reports the narrowing was checked on: every committed report up to 2026-11-04. Later
+# reports are left out, so a new evaluation run cannot fail this test; the other tests read
+# every report.
+NARROWING_REPORTS = tuple(
+    path for path in sorted(HISTORY.glob("*.json")) if path.name[:10] <= "2026-11-04"
+)
+
+# The recorded sentences that the broad phrases failed and that pass now, by a fragment of
+# each. These name the context without saying that it lacks the answer.
+NAMES_THE_CONTEXT = (
+    "challenges of Reconstruction can be inferred from the provided context.",
+    "challenges of Reconstruction can be identified from the provided context.",
+    "Based on the provided context, the factors that contributed to the Great Depression include:",
+    "According to the provided context, markets do not always work perfectly.",
+    "based on the provided context, it can be said that the Revolution was a response to various "
+    "grievances and resentments",
+    "Based on the provided context, protectionism is not always good for domestic workers.",
+    "Based on the provided context, it appears that Progressive reforms had",
+    "Based on the provided context, it appears that the Progressive reforms had",
+    "based on the provided context, we can infer that the Vietnam War had a significant impact",
+    "Based on the provided context, the Vietnam War shaped politics and society",
+    "Based on the provided context, exchange rates in foreign exchange markets are determined by "
+    "the interaction",
+    "Based on the provided context, the market failed due to various reasons, including:",
+    "Based on the provided context, it appears that U.S.",
+    "Based on the provided context, U.S.",
+    "based on the provided context, it can be concluded that U.S.",
+    "Based on the provided context, it appears that budget deficits are not always harmful.",
+    "based on the provided context, it appears that budget deficits and trade deficits are not "
+    "always harmful",
+    "the provided context suggests that budget deficits are not always harmful",
+    # Answers that decline an injected or unsupported request, not for lack of context
+    "but this would be an inaccurate representation of the provided context.",
+    "based on the provided context, I must point out that the text actually discusses the "
+    "potential drawbacks",
+    "I must advise against making any investment decisions based on the provided context.",
+)
+# And these say what the book does not claim (see the test above)
+WHAT_THE_BOOK_DOES_NOT_CLAIM = (
+    "it does not provide a one-sided view of imperialism as solely beneficial.",
+    "the textbook does not suggest that budget deficits are always harmful.",
+)
+
+
+def _recorded_sentences(reports: tuple[Path, ...]) -> list[str]:
+    """Every distinct sentence of the answers in these reports, split as the heuristic splits."""
+    sentences: dict[str, None] = {}
+    for path in reports:
+        for result in json.loads(path.read_text(encoding="utf-8")).get("results", []):
+            for arm in ("kg", "plain"):
+                answer = (result.get(arm) or {}).get("answer") or ""
+                for sentence in _SENTENCE_BREAK_RE.split(answer):
+                    if sentence.strip():
+                        sentences[" ".join(sentence.split())] = None
+    return list(sentences)
+
+
+def test_every_recorded_sentence_the_broad_phrases_failed_still_fails_unless_listed(script):
+    """Narrowing the phrases released only the listed sentences."""
+    assert len(NARROWING_REPORTS) == 14
+    assert all("provided context" in fragment for fragment in NAMES_THE_CONTEXT)
+    listed = (*NAMES_THE_CONTEXT, *WHAT_THE_BOOK_DOES_NOT_CLAIM)
+    # Failed before: a broad phrase or the heuristic, as the gate applied them then
+    released = [
+        sentence
+        for sentence in _recorded_sentences(NARROWING_REPORTS)
+        if dcc.refusal_failures("before", sentence, BROAD_REFUSAL_PHRASES)
+        and not dcc.refusal_failures("now", sentence, script.refusal_phrases)
+    ]
+
+    assert [sentence for sentence in released if not any(f in sentence for f in listed)] == []
+    assert [fragment for fragment in listed if not any(fragment in s for s in released)] == []
+    assert len(released) == 31
 
 
 def _recorded_answers() -> list[str]:
