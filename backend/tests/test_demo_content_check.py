@@ -621,8 +621,8 @@ def test_a_recorded_hedge_that_the_heuristic_misses_fails(script, report, case_i
 
 
 # Hedges in the shapes of recorded ones, as starter answers. For a while the gate passed them:
-# "does not provide" was listed only with "information", "details" and "a detailed
-# explanation", and naming the context no longer failed on its own.
+# "does not provide" was listed only with six forms ("information", "details", "a detailed
+# explanation" and three "... information"), and naming the context no longer failed on its own.
 @pytest.mark.parametrize(
     "hedge",
     [
