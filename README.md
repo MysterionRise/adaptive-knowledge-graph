@@ -139,8 +139,9 @@ pipeline:
    associated first, come back as `related_concepts`, and
    `RAG_KG_EXPANSION_MAX_NEIGHBOURS` (default 0) adds some of them to the
    keyword query too: on the golden set, adding neighbours lowered citation
-   hits (#282). If Neo4j is unavailable, the pipeline continues without
-   expansion. The response's
+   hits (#282). If Neo4j is unavailable or does not answer within
+   `RAG_KG_EXPANSION_TIMEOUT_SECONDS` (default 4) per call, the pipeline
+   continues without expansion. The response's
    `kg_expansion_status` says what happened: `ok`, `empty` (nothing matched),
    `failed` or `disabled`.
 3. **Retrieve with hybrid search.** OpenSearch runs a BM25 query over chunk
@@ -333,6 +334,8 @@ need:
 | `LLM_LOCAL_MODEL` | `llama3.1:8b-instruct-q4_K_M` | Ollama model tag. |
 | `LLM_OLLAMA_HOST` | `http://localhost:11434` | Ollama URL. |
 | `RETRIEVAL_MODE` | `hybrid` | `hybrid` (BM25 + kNN with RRF) or `knn`. |
+| `RAG_KG_EXPANSION_TIMEOUT_SECONDS` | `4` | How long each Neo4j call of KG expansion may take: connecting, loading the subject's concept names, each neighbour lookup. Past it the request makes no further graph calls, continues without the graph and reports `kg_expansion_status: "failed"`. After a Neo4j restart, the first lookup of a subject can take longer (5.5 s measured on a busy host), so that request can report `failed`; the evaluator warms each subject first ([docs/evals](docs/evals/README.md#warm-up)). |
+| `NEO4J_CONNECTION_TIMEOUT_SECONDS`, `NEO4J_CONNECTION_ACQUISITION_TIMEOUT_SECONDS` | `5`; `10` | Neo4j driver limits for the TCP connect and for getting a connection (handshake and login included). The driver has no limit for a query on an open connection; `RAG_KG_EXPANSION_TIMEOUT_SECONDS` bounds those for KG expansion. |
 | `RERANKER_ENABLED` | `false` | Enables the cross-encoder reranker. The model downloads on first use; `RERANKER_DEVICE` accepts `auto`, `cuda`, `mps` or `cpu`. |
 | `STUDENT_BKT_ENABLED` | `true` | BKT mastery updates; `false` switches to a simple linear update. |
 | `STUDENT_PROFILES_DB` | `data/processed/student_profiles.sqlite3` | SQLite file for learner profiles. |

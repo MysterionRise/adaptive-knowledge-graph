@@ -38,8 +38,9 @@ not a branch SHA, so squash merges cannot orphan them.
 
 The evaluator paces its requests to the `/api/v1/ask` rate limit
 (`RATE_LIMIT_ASK`, 10 per minute by default, so one request every 6.25
-seconds) and retries `429` responses. A full run of 106 requests therefore
-takes about 11 minutes. Useful options:
+seconds) and retries `429` responses. A full run of 106 requests, plus the
+[warm-up](#warm-up) requests, therefore takes about 11 minutes. Useful
+options:
 
 | Option | Effect |
 | --- | --- |
@@ -178,6 +179,25 @@ set at `golden_set.path` still has the recorded hash.
 The demo status page (`GET /api/v1/demo/status`) applies the same rules,
 shared in `backend/app/core/eval_report.py`, and also flags a report produced
 by a different server build than the running one.
+
+### Warm-up
+
+The API gives each Neo4j call of KG expansion
+`RAG_KG_EXPANSION_TIMEOUT_SECONDS` (4 seconds by default) and reports
+`failed` past it
+([#352](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/352)).
+After a Neo4j restart, a subject's first neighbour lookup is slow while
+Neo4j's caches are cold: up to 5.5 seconds on a busy host. So before the
+cases, the evaluator sends unscored KG-mode `POST /api/v1/retrieve` requests
+for each selected subject until one reports `ok`. After `failed` it waits 5
+seconds and asks the same question again. After `empty` (no concept
+recognised, so no lookup ran) it asks the subject's next question. It stops
+after four requests per subject, and at once on an error or `disabled`. The
+report lists these requests under `warmup`, and the Markdown report on one
+line. They are not scored and do not count for validity. The deadline the
+run had is recorded with the server's retrieval settings in the report's
+provenance (`rag_kg_expansion_timeout_seconds`), since a longer deadline
+turns some `failed` lookups into `ok`.
 
 ## Comparing runs
 

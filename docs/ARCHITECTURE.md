@@ -55,7 +55,9 @@ helper, so blocking and streaming answers cannot drift apart.
    the question. Their Neo4j neighbours, up to `RAG_KG_EXPANSION_HOPS` and the
    most strongly associated first, are returned as `related_concepts`, and
    `RAG_KG_EXPANSION_MAX_NEIGHBOURS` (default 0) adds some of them to the
-   keyword query. If Neo4j fails, the request continues without expansion.
+   keyword query. If Neo4j fails, or a call does not finish within
+   `RAG_KG_EXPANSION_TIMEOUT_SECONDS` (default 4), the request continues
+   without expansion.
    `kg_expansion_status` in the response (and in the stream's `metadata`
    event) is `ok`, `empty`, `failed` or `disabled`, so evaluations can tell a
    failed expansion from an empty one.

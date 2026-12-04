@@ -283,6 +283,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the frames above the one that caught the error appear only with
   `DEBUG=true`. `LOGURU_DIAGNOSE` and `LOGURU_BACKTRACE` no longer change this.
   A test checks that a rejected key stays out of the logs too.
+- KG expansion no longer waits as long as Neo4j does
+  ([#352](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/352)).
+  The Neo4j driver had no timeouts, so with Neo4j paused, a request waited
+  for it and then reported `kg_expansion_status: "ok"`. The driver now has a
+  connect timeout
+  (`NEO4J_CONNECTION_TIMEOUT_SECONDS`, default 5) and a timeout for getting a
+  connection (`NEO4J_CONNECTION_ACQUISITION_TIMEOUT_SECONDS`, default 10). It
+  has no limit for a query on an open connection, so each Neo4j call of KG
+  expansion runs in a worker thread with a deadline
+  (`RAG_KG_EXPANSION_TIMEOUT_SECONDS`, default 4). Past it the request makes
+  no further graph calls, continues without the graph and reports `failed`.
+  At most 8 workers wait for Neo4j at once; one that ran out of time ends
+  when Neo4j answers or its connection breaks. With OpenSearch and the LLM
+  mocked and a paused Neo4j 5.26 container, `/retrieve`, `/ask` and
+  `/ask/stream` reported `failed` after about 4 seconds. On the running
+  container, expansion took at most 13 ms per golden US History question.
+  The first neighbour lookup after a Neo4j restart is slower: 0.9 to 2.6
+  seconds on a local container, and 5.5 seconds on a busy host, where that
+  request reports `failed`. So `scripts/evaluate_rag.py` now warms each
+  subject with unscored `/api/v1/retrieve` requests before its cases, and
+  the report lists them under `warmup`. The deadline is recorded with the
+  retrieval settings in `/api/v1/demo/provenance` and so in each report.
 - The `braces` entry is gone from `frontend/osv-scanner.toml`
   ([#166](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/166)).
   GitHub withdrew GHSA-vfj7-8cjw-p6xm on 23 October 2026 as not practically

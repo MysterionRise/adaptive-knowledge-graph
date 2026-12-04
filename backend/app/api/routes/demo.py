@@ -395,6 +395,7 @@ PROVENANCE_RETRIEVAL_SETTINGS: tuple[str, ...] = (
     "rag_kg_expansion",
     "rag_kg_expansion_hops",
     "rag_kg_expansion_max_neighbours",
+    "rag_kg_expansion_timeout_seconds",
     "rag_chunk_size",
     "rag_chunk_overlap",
     "rag_window_retrieval",

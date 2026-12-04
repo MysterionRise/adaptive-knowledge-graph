@@ -140,6 +140,38 @@ def test_opensearch_replicas_default_to_zero(monkeypatch):
         Settings(_env_file=None, opensearch_number_of_replicas=-1)
 
 
+NEO4J_TIMEOUTS = {
+    "NEO4J_CONNECTION_TIMEOUT_SECONDS": 5.0,
+    "NEO4J_CONNECTION_ACQUISITION_TIMEOUT_SECONDS": 10.0,
+    "RAG_KG_EXPANSION_TIMEOUT_SECONDS": 4.0,
+}
+
+
+def test_neo4j_timeouts_have_short_defaults(monkeypatch):
+    """Neo4j calls are bounded by default (#352)."""
+    for name in NEO4J_TIMEOUTS:
+        monkeypatch.delenv(name, raising=False)
+    settings = Settings(_env_file=None)
+
+    for name, default in NEO4J_TIMEOUTS.items():
+        assert getattr(settings, name.lower()) == default
+
+
+@pytest.mark.parametrize("name", NEO4J_TIMEOUTS)
+def test_neo4j_timeouts_are_read_from_the_environment(monkeypatch, name):
+    monkeypatch.setenv(name, "0.5")
+    assert getattr(Settings(_env_file=None), name.lower()) == 0.5
+
+
+@pytest.mark.parametrize("name", NEO4J_TIMEOUTS)
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_neo4j_timeouts_must_be_positive(monkeypatch, name, value):
+    """A timeout must be positive: 0 does not switch a limit off."""
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
 def test_concept_validation_is_opt_in(monkeypatch):
     monkeypatch.delenv("STUDENT_VALIDATE_CONCEPTS", raising=False)
     assert Settings(_env_file=None).student_validate_concepts is False

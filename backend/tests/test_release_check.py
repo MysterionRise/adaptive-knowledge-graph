@@ -691,6 +691,27 @@ def test_evidence_written_by_the_harness_passes(tree):
     assert release_check.check_evidence(tree) == []
 
 
+def test_evidence_with_a_warm_up_passes(tree):
+    """evaluate_rag records unscored warm-up requests under "warmup" before the cases (#352).
+
+    A warm-up request that failed, as one against a Neo4j still cold after a restart can, is
+    not a case: the evidence passes as it would without the key.
+    """
+    warmup = [
+        {
+            "subject": "us_history",
+            "case_id": "c1",
+            "status_code": 200,
+            "kg_expansion_status": "failed",
+        },
+        {"subject": "us_history", "case_id": "c1", "status_code": 200, "kg_expansion_status": "ok"},
+        {"subject": "economics", "case_id": "c2", "status_code": 503, "kg_expansion_status": None},
+    ]
+    _rewrite_evidence(tree, lambda report: report.update(warmup=warmup))
+    assert json.loads((tree / "docs/evals/latest.json").read_text())["warmup"] == warmup
+    assert release_check.check_evidence(tree) == []
+
+
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
