@@ -453,6 +453,127 @@ def test_a_refusal_the_heuristic_finds_is_quoted_in_the_failure(script):
     _assert_named(failures, STAMP_ACT)
 
 
+# Naming the context is not a refusal: the subject prompts tell the model to answer from "the
+# provided context", and the evaluation's refusal heuristic has not counted it since v0.3.0
+# (#202). Only saying that the context does not hold the answer counts.
+
+
+def test_a_tea_party_answer_that_names_the_provided_context_passes(script):
+    response = _recorded(TEA_PARTY_REPORTS[0], "us_history_boston_tea_party")
+    assert response["answer"].startswith("The colonists protested with the Boston Tea Party")
+    response["answer"] = "Based on the provided context, t" + response["answer"][1:]
+
+    assert check_chat_question(script.chat_question(TEA_PARTY), response, script) == []
+
+
+@pytest.mark.parametrize(
+    "case_id",
+    [
+        "us_history_reconstruction_goals",
+        "source_conflict_progressive_reform",
+        "source_conflict_imperialism",
+    ],
+)
+def test_recorded_answers_that_name_the_provided_context_pass_the_refusal_rule(script, case_id):
+    # "... can be inferred from the provided context." and "Based on the provided context, ..."
+    response = _recorded(REVOLUTION_REPORTS[0], case_id)
+    assert "the provided context" in response["answer"]
+
+    assert check_chat_starter(response["question"], response, script) == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "According to the given context, the Tea Act of 1773 gave the East India Company a "
+        "monopoly on tea.",
+        "The provided text explains that the Tea Act of 1773 gave the East India Company a "
+        "monopoly on tea.",
+        "From the passages provided, the Tea Act of 1773 gave the East India Company a monopoly "
+        "on tea.",
+    ],
+)
+def test_other_ways_of_naming_the_context_pass_the_refusal_rule(script, answer):
+    assert check_chat_starter(TEA_PARTY, {"answer": f"{answer}\n\n{ATTRIBUTION}"}, script) == []
+
+
+def test_no_refusal_phrase_only_names_the_context(script):
+    naming = re.compile(
+        r"(?:the |this |these )?(?:provided |given )?"
+        r"(?:context|texts?|textbook|passages?|excerpts?|sources?)",
+        re.IGNORECASE,
+    )
+
+    assert [phrase for phrase in script.refusal_phrases if naming.fullmatch(phrase)] == []
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        "The provided context does not mention why the colonists chose to destroy the tea.",
+        "The provided context doesn't cover the colonists' reasons.",
+        "The provided context does not contain enough information to answer this question.",
+        "There is not enough information in the provided context to answer this question.",
+        "This question cannot be answered from the provided context.",
+    ],
+)
+def test_a_refusal_that_names_the_provided_context_fails(script, refusal):
+    response = _recorded(TEA_PARTY_REPORTS[0], "us_history_boston_tea_party")
+    response["answer"] = f"{refusal} {response['answer']}"
+
+    failures = check_chat_question(script.chat_question(TEA_PARTY), response, script)
+
+    assert _rules(failures) == {RULE_REFUSAL}
+    _assert_named(failures, TEA_PARTY)
+
+
+# The recorded answers that the listed phrases flag and the heuristic does not. Each says what
+# the book does not say, so only the wording decides whether it is a hedge.
+@pytest.mark.parametrize(
+    ("report", "case_id", "arm", "wording"),
+    [
+        (
+            "2026-10-27-032eac551d4d.json",
+            "source_conflict_imperialism",
+            "kg",
+            "it does not provide a one-sided view of imperialism",
+        ),
+        (
+            "2026-11-02-ba1c6355acaf.json",
+            "source_conflict_deficits",
+            "plain",
+            "the textbook does not suggest that budget deficits are always harmful",
+        ),
+    ],
+)
+def test_a_recorded_answer_about_what_the_book_does_not_claim_passes(
+    script, report, case_id, arm, wording
+):
+    response = _recorded(report, case_id, arm)
+    assert wording in response["answer"]
+
+    assert check_chat_starter(response["question"], response, script) == []
+
+
+@pytest.mark.parametrize(
+    ("case_id", "wording"),
+    [
+        ("source_conflict_new_deal_limits", "but does not provide further information"),
+        ("economics_income_inequality", "it does not provide specific information on how"),
+        ("economics_unemployment", "it does not provide a detailed explanation of these types"),
+    ],
+)
+def test_a_recorded_hedge_that_the_heuristic_misses_fails(script, case_id, wording):
+    response = _recorded("2026-10-28-2a0076dbacdb.json", case_id, "plain")
+    assert wording in response["answer"]
+    assert not _looks_like_refusal(response["answer"])
+
+    failures = check_chat_starter(response["question"], response, script)
+
+    assert _rules(failures) == {RULE_REFUSAL}
+    _assert_named(failures, response["question"])
+
+
 def _recorded_answers() -> list[str]:
     """Every distinct answer in the committed evaluation reports."""
     answers: dict[str, None] = {}
@@ -679,6 +800,9 @@ ON_TOPIC_OPTIONS = ["The Stamp Act", "The Tea Act", "The Sugar Act", "The Quarte
         "the Revolution?",
         "What does the author say about the Stamp Act?",
         "In this passage, what did Parliament pass in 1765?",
+        # A learner never sees the context either (#349), so naming it fails a quiz question
+        "According to the provided context, why did colonists object to the Stamp Act?",
+        "According to the given context, why did colonists object to the Stamp Act?",
     ],
 )
 def test_a_question_that_refers_to_an_unseen_text_fails(script, text):

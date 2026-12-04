@@ -7,7 +7,8 @@ about "the text". This script asks the questions in docs/demo/scripted_questions
 the running API and applies the rules listed there:
 
 - **Chat questions:** the shape checks; no refusal (a refusal or hedge phrase from the file,
-  or a sentence that `scripts/evaluate_rag.py`'s refusal heuristic flags); the expected terms;
+  or a sentence that `scripts/evaluate_rag.py`'s refusal heuristic flags; naming the context,
+  as in "Based on the provided context, ...", is not a refusal); the expected terms;
   a source from an expected section, when the file names one; fewer than half of the sources
   from "Further Reading" or a review block.
 - **Chat starters:** no refusal (#340). A starter that is also a chat question is asked once,

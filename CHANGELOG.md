@@ -274,10 +274,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/demo/scripted_questions.yaml`, which the demo scripts point to, and
   `scripts/demo_content_check.py` applies the rules listed there: no refusal
   (a refusal or hedge phrase listed there, or a sentence that the refusal
-  heuristic of `scripts/evaluate_rag.py` flags), the expected terms and
+  heuristic of `scripts/evaluate_rag.py` flags; an answer that only names the
+  context, as in "Based on the provided context, ...", passes, as in the
+  evaluation since 0.3.0), the expected terms and
   sections, fewer than half of the sources from "Further Reading" or review
   questions, and quiz questions that name their topic and do not refer to "the
-  text" or "the passage". Each failure names the question and the rule, and
+  text", "the passage" or "the provided context". Each failure names the
+  question and the rule, and
   the old shape checks stay. Chat questions are asked with top_k 5, as the
   chat page asks them (the gate asked with top_k 3), and a rate-limited
   request waits for `Retry-After` and is retried twice. The quiz topics are the
