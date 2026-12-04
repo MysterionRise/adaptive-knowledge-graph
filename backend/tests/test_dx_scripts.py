@@ -439,7 +439,7 @@ def test_default_delay_follows_the_ask_rate_limit(monkeypatch):
 
     monkeypatch.setattr(settings, "rate_limit_enabled", True)
     monkeypatch.setattr(settings, "rate_limit_ask", "10/minute")
-    # 10/minute -> one request every 6 s plus a small margin: 106 requests never hit a 429
+    # 10/minute -> one request every 6 s plus a small margin: 114 requests never hit a 429
     assert 6.0 < evaluate_rag._default_delay() <= 7.0
     monkeypatch.setattr(settings, "rate_limit_ask", "not a limit")
     assert 6.0 < evaluate_rag._default_delay() <= 7.0
