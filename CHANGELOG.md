@@ -249,6 +249,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`deepmerge`, `glob`, `minimatch`) have no fix the tooling can use and are
   allowlisted in `frontend/osv-scanner.toml` until 2027-01-31
   ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)).
+- Logged errors no longer write the caller's `X-API-Key` to the logs
+  ([#370](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/370)).
+  Tracebacks showed the value of every variable on each line, request headers
+  included, on standard output, in `logs/error.log` and, with `DEBUG=true`, in
+  `logs/debug.log`. They now show the code lines only, also in debug mode, and
+  the frames above the one that caught the error appear only with
+  `DEBUG=true`. `LOGURU_DIAGNOSE` and `LOGURU_BACKTRACE` no longer change this.
+  A test checks that a rejected key stays out of the logs too.
 - The `braces` entry is gone from `frontend/osv-scanner.toml`
   ([#166](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/166)).
   GitHub withdrew GHSA-vfj7-8cjw-p6xm on 23 October 2026 as not practically
@@ -269,14 +277,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   taller than the viewport, and the auto-scroll moved the window along with
   the message log. The log now contains those labels and scrolls itself, so
   the header and the question box stay in place.
-- Logged errors no longer write the caller's `X-API-Key` to the logs
-  ([#370](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/370)).
-  Tracebacks showed the value of every variable on each line, request headers
-  included, on standard output, in `logs/error.log` and, with `DEBUG=true`, in
-  `logs/debug.log`. They now show the code lines only, also in debug mode, and
-  the frames above the one that caught the error appear only with
-  `DEBUG=true`. `LOGURU_DIAGNOSE` and `LOGURU_BACKTRACE` no longer change this.
-  A test checks that a rejected key stays out of the logs too.
+- The US History example questions in the chat and on the Compare page are
+  ones the tutor answers
+  ([#340](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/340)).
+  The old starters got hedged or empty answers. The new ones are rehearsal
+  cases of the golden set whose expected section was retrieved in every
+  committed evaluation run, and which got a cited answer in every committed
+  run that generated answers. Both pages read them from
+  `frontend/lib/examples.ts`, and the Compare placeholder shows the subject's
+  first example. The `/ask`
+  OpenAPI example and `scripts/demo_client_check.sh` ask the Boston Tea Party
+  question, and the demo scripts no longer ask "What caused the American
+  Revolution?". That question stays in the golden set as a tracked failure
+  until the retrieval fix.
 
 ## [0.3.0] - 2026-10-29
 
