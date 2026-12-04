@@ -93,6 +93,7 @@ invented numbers.
 - [ ] Images have alt text and icon-only buttons have accessible labels
 - [ ] Headings are in a logical order
 - [ ] Text contrast meets WCAG AA (check with the browser DevTools)
+- [ ] With a screen reader (NVDA or VoiceOver), reloading `/chat` does not read out the restored conversation, and a new answer is read out
 
 ## 10. Responsive layout
 

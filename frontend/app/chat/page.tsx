@@ -88,6 +88,12 @@ function ChatPageContent() {
     setRestored(true);
   }, []);
 
+  // The conversation log is a live region, where added messages are announced. A reload first
+  // renders an empty log. The restored conversation then comes in a new log element instead
+  // of being added to that one, and so does another subject's conversation: only the messages
+  // that arrive later are additions.
+  const logKey = restored ? `conversation-${currentSubject}` : 'restoring';
+
   // Abort any in-flight stream on unmount
   useEffect(() => {
     return () => {
@@ -116,13 +122,14 @@ function ChatPageContent() {
   }, [inputFocusRequest]);
 
   // Keep the newest message in view by scrolling the log itself: scrollIntoView on an end
-  // marker also scrolls the window, which left a blank page after long answers (#341)
+  // marker also scrolls the window, which left a blank page after long answers (#341). A new
+  // log element starts at the top, so a change of `logKey` scrolls too.
   useEffect(() => {
     const log = logRef.current;
     if (log) {
       log.scrollTop = log.scrollHeight;
     }
-  }, [messages, isThinking]);
+  }, [logKey, messages, isThinking]);
 
   /** Stream the answer to `question` into the assistant message `assistantId` of `subject`. */
   const streamAnswer = async (subject: string, assistantId: number, question: string) => {
@@ -302,6 +309,7 @@ function ChatPageContent() {
             the absolutely positioned sr-only labels inside the log, so they cannot make the
             page taller than the viewport (#341) */}
         <div
+          key={logKey}
           ref={logRef}
           role="log"
           aria-live="polite"
@@ -309,35 +317,35 @@ function ChatPageContent() {
           aria-label="Conversation"
           className="relative flex-1 overflow-y-auto px-4 py-6 space-y-6"
         >
-          {messages.length === 0 ? (
-            restored && (
-              <div className="h-full flex items-center justify-center">
-                <div className="text-center max-w-2xl">
-                  <Network className="w-16 h-16 text-primary-600 mx-auto mb-4" aria-hidden="true" />
-                  <h2 className="text-2xl font-bold text-gray-900 mb-2">
-                    Welcome to the AI Tutor!
-                  </h2>
-                  <p className="text-gray-600 mb-6">
-                    Ask me anything about your selected subject. I use knowledge graph-aware RAG
-                    to provide comprehensive answers with citations from OpenStax textbooks.
-                  </p>
+          {/* Nothing until the restore has run, so that a reload does not show the welcome
+              screen before the conversation, and the restored messages are not added here */}
+          {!restored ? null : messages.length === 0 ? (
+            <div className="h-full flex items-center justify-center">
+              <div className="text-center max-w-2xl">
+                <Network className="w-16 h-16 text-primary-600 mx-auto mb-4" aria-hidden="true" />
+                <h2 className="text-2xl font-bold text-gray-900 mb-2">
+                  Welcome to the AI Tutor!
+                </h2>
+                <p className="text-gray-600 mb-6">
+                  Ask me anything about your selected subject. I use knowledge graph-aware RAG
+                  to provide comprehensive answers with citations from OpenStax textbooks.
+                </p>
 
-                  {/* Example Questions */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {exampleQuestions.map((q, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => handleAskQuestion(q)}
-                        className="px-4 py-3 bg-white border border-gray-200 rounded-lg hover:border-primary-300 hover:shadow-md transition-all text-left text-sm text-gray-700"
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
+                {/* Example Questions */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {exampleQuestions.map((q, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => handleAskQuestion(q)}
+                      className="px-4 py-3 bg-white border border-gray-200 rounded-lg hover:border-primary-300 hover:shadow-md transition-all text-left text-sm text-gray-700"
+                    >
+                      {q}
+                    </button>
+                  ))}
                 </div>
               </div>
-            )
+            </div>
           ) : (
             messages.map((message) => (
               <div

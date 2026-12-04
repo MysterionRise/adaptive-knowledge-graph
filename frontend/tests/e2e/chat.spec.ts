@@ -288,6 +288,31 @@ test.describe('Chat conversation across navigation and reloads', () => {
       page.evaluate(() => (window as unknown as { welcomeShown?: boolean }).welcomeShown ?? false);
   }
 
+  /**
+   * From the next page load on, counts the updates that add elements straight into a
+   * conversation log, which is a live region where additions are announced. Returns a
+   * function that reads the count.
+   */
+  async function watchLogAdditions(page: Page) {
+    await page.addInitScript(() => {
+      const watch = { additions: 0 };
+      (window as unknown as { logWatch: typeof watch }).logWatch = watch;
+      new MutationObserver((records) => {
+        for (const record of records) {
+          const intoLog =
+            record.target instanceof Element && record.target.matches('[role="log"]');
+          if (intoLog && Array.from(record.addedNodes).some((node) => node instanceof Element)) {
+            watch.additions += 1;
+          }
+        }
+      }).observe(document, { childList: true, subtree: true });
+    });
+    return () =>
+      page.evaluate(
+        () => (window as unknown as { logWatch: { additions: number } }).logWatch.additions
+      );
+  }
+
   const savedConversation = (page: Page) =>
     page.evaluate(() => JSON.parse(sessionStorage.getItem('akg-chat') ?? 'null'));
 
@@ -359,6 +384,36 @@ test.describe('Chat conversation across navigation and reloads', () => {
 
     await expect(conversationLog(page).getByText(answerText)).toBeVisible();
     expect(await welcomeShown()).toBe(false);
+  });
+
+  test('restores the conversation on reload in a new log, scrolled to its end', async ({
+    page,
+    api,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    api.on('POST /ask/stream', { body: tutorStream(longAnswer), contentType: 'text/event-stream' });
+    await page.goto('/chat');
+    const log = conversationLog(page);
+    await askQuestion(page, firstQuestion);
+    await expect(log.getByText(/^Paragraph 14:/)).toBeVisible();
+    const logAdditions = await watchLogAdditions(page);
+
+    await page.reload();
+
+    await expect(log.getByText(/^Paragraph 14:/)).toBeVisible();
+    // The log is a live region: the restored messages come with a new log element, so they
+    // are not added to the empty one of the first render and read out as new
+    expect(await logAdditions()).toBe(0);
+    // The newest message is in view, as before the reload
+    expect(await log.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect
+      .poll(() => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+      .toBeLessThanOrEqual(1);
+
+    // A message asked after the restore is added to the log, and the count sees it
+    await askQuestion(page, secondQuestion);
+    await expect(log.getByText(secondQuestion, { exact: true })).toBeVisible();
+    expect(await logAdditions()).toBeGreaterThan(0);
   });
 
   test('marks an answer cut off by a reload as interrupted, keeps the earlier messages and retries', async ({

@@ -140,6 +140,32 @@ const gdpAnswer = {
 
 const INTERRUPTED = 'This answer was interrupted before it finished.';
 
+/**
+ * Counts the updates that add elements straight into a conversation log, which is a live
+ * region where additions are announced, and the log elements taken out of the page.
+ */
+function watchConversationLog() {
+  const records: MutationRecord[] = [];
+  const observer = new MutationObserver((batch) => records.push(...batch));
+  observer.observe(document.body, { childList: true, subtree: true });
+  const isLog = (node: Node): node is Element =>
+    node instanceof Element && node.matches('[role="log"]');
+  const read = () => {
+    records.push(...observer.takeRecords());
+    return records;
+  };
+  return {
+    additions: () =>
+      read().filter(
+        (record) =>
+          isLog(record.target) && Array.from(record.addedNodes).some((node) => node instanceof Element)
+      ).length,
+    removedLogs: () =>
+      read().flatMap((record) => Array.from(record.removedNodes).filter(isLog)).length,
+    stop: () => observer.disconnect(),
+  };
+}
+
 const questionInput = () => screen.getByRole('textbox', { name: 'Your question' });
 
 /** Run an interaction that starts a stream and let the stream settle inside act(). */
@@ -763,6 +789,31 @@ describe('ChatPage', () => {
       ]);
     });
 
+    it('restores the conversation in a new log, so that it is not announced as new', async () => {
+      saveConversations({ us_history: [stampActQuestion, stampActAnswer] });
+      // As after a reload: the first render comes before the restore
+      const hydrated = jest.spyOn(useChatStore.persist, 'hasHydrated').mockReturnValue(false);
+      const conversationLog = watchConversationLog();
+      try {
+        render(<ChatPage />);
+
+        const log = screen.getByRole('log', { name: 'Conversation' });
+        expect(within(log).getByText('What was the Stamp Act?')).toBeInTheDocument();
+        expect(conversationLog.additions()).toBe(0);
+        // The empty log of the first render was replaced
+        expect(conversationLog.removedLogs()).toBe(1);
+
+        // A message asked afterwards is added to the log
+        mockStreamResponse({ answer: 'They boycotted British goods.' });
+        await ask('How did the colonists respond?');
+        expect(await within(log).findByText('They boycotted British goods.')).toBeInTheDocument();
+        expect(conversationLog.additions()).toBeGreaterThan(0);
+      } finally {
+        conversationLog.stop();
+        hydrated.mockRestore();
+      }
+    });
+
     it('shows an answer cut off by a reload as interrupted, and Retry asks it again', async () => {
       useAppStore.setState({ currentSubject: 'economics' });
       saveConversations({
@@ -891,11 +942,21 @@ describe('ChatPage', () => {
       render(<ChatPage />);
       expect(screen.getByText('What was the Stamp Act?')).toBeInTheDocument();
       expect(screen.queryByText('What is GDP?')).not.toBeInTheDocument();
+      const usHistoryLog = screen.getByRole('log', { name: 'Conversation' });
+      const conversationLog = watchConversationLog();
 
-      act(() => useAppStore.getState().setCurrentSubject('economics'));
+      try {
+        act(() => useAppStore.getState().setCurrentSubject('economics'));
 
-      expect(screen.getByText('What is GDP?')).toBeInTheDocument();
-      expect(screen.queryByText('What was the Stamp Act?')).not.toBeInTheDocument();
+        expect(screen.getByText('What is GDP?')).toBeInTheDocument();
+        expect(screen.queryByText('What was the Stamp Act?')).not.toBeInTheDocument();
+        // In a new log, so that the other subject's conversation is not announced as new
+        expect(screen.getByRole('log', { name: 'Conversation' })).not.toBe(usHistoryLog);
+        expect(conversationLog.removedLogs()).toBe(1);
+        expect(conversationLog.additions()).toBe(0);
+      } finally {
+        conversationLog.stop();
+      }
     });
   });
 
