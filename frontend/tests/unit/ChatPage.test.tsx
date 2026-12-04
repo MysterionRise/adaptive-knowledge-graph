@@ -2,9 +2,9 @@ import { act, render, screen, fireEvent, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import ChatPage from '@/app/chat/page';
 import { apiClient, type StreamCallbacks } from '@/lib/api-client';
-import { ApiError } from '@/lib/api-errors';
+import { ABORTED_MESSAGE, ApiError } from '@/lib/api-errors';
 import { CHAT_EXAMPLES } from '@/lib/examples';
-import { useAppStore } from '@/lib/store';
+import { CHAT_STORAGE_KEY, CHAT_STORAGE_VERSION, useAppStore, useChatStore } from '@/lib/store';
 import type { KGExpansionStatus, Source } from '@/lib/types';
 
 // Mock the API client
@@ -90,6 +90,56 @@ function mockStreamError(message: string) {
   return mockStream.mockRejectedValue(new ApiError('http', message, { status: 503 }));
 }
 
+/** A stream that sends `token`, then waits until it is aborted (as when the page is left). */
+function mockStreamCutOff(token: string) {
+  return mockStream.mockImplementation(
+    (_request: unknown, _subject: unknown, callbacks: StreamCallbacks, signal: AbortSignal) => {
+      callbacks.onToken?.(token);
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new ApiError('aborted', ABORTED_MESSAGE)));
+      });
+    }
+  );
+}
+
+/** Conversations saved in sessionStorage by an earlier load of the page in this tab. */
+function saveConversations(conversations: Record<string, object[]>) {
+  sessionStorage.setItem(
+    CHAT_STORAGE_KEY,
+    JSON.stringify({ state: { conversations }, version: CHAT_STORAGE_VERSION })
+  );
+}
+
+const savedConversation = () =>
+  JSON.parse(sessionStorage.getItem(CHAT_STORAGE_KEY) ?? 'null')?.state.conversations;
+
+const stampActQuestion = { role: 'user', content: 'What was the Stamp Act?' };
+const stampActAnswer = {
+  role: 'assistant',
+  content: 'A 1765 tax on printed paper in the colonies.',
+  question: 'What was the Stamp Act?',
+  response: {
+    question: 'What was the Stamp Act?',
+    answer: 'A 1765 tax on printed paper in the colonies.',
+    sources: [{ text: 'Parliament passed the Stamp Act in 1765.', section: 'The Stamp Act', score: 0.9 }],
+    expanded_concepts: ['Stamp Act'],
+    related_concepts: ['Sugar Act'],
+    kg_expansion_status: 'ok',
+    retrieved_count: 1,
+    window_expanded_count: null,
+    model: 'llama3.1:8b',
+    attribution: 'OpenStax US History',
+  },
+};
+const gdpQuestion = { role: 'user', content: 'What is GDP?' };
+const gdpAnswer = {
+  role: 'assistant',
+  content: 'The value of all final goods and services produced in a year.',
+  question: 'What is GDP?',
+};
+
+const INTERRUPTED = 'This answer was interrupted before it finished.';
+
 const questionInput = () => screen.getByRole('textbox', { name: 'Your question' });
 
 /** Run an interaction that starts a stream and let the stream settle inside act(). */
@@ -108,6 +158,9 @@ describe('ChatPage', () => {
     jest.clearAllMocks();
     mockStream.mockReset();
     useAppStore.setState(initialStoreState);
+    // The conversations live in a store that outlives the page, and in sessionStorage
+    useChatStore.setState({ conversations: {} });
+    sessionStorage.clear();
     mockSearchParams.delete('question');
   });
 
@@ -680,6 +733,230 @@ describe('ChatPage', () => {
           lastQuery: 'My test query',
         });
       });
+    });
+  });
+
+  describe('Conversation kept in the tab (#355)', () => {
+    it('restores the conversation saved in this tab', async () => {
+      saveConversations({ us_history: [stampActQuestion, stampActAnswer] });
+
+      render(<ChatPage />);
+
+      const log = screen.getByRole('log', { name: 'Conversation' });
+      expect(within(log).getByText('What was the Stamp Act?')).toBeInTheDocument();
+      expect(within(log).getByText('A 1765 tax on printed paper in the colonies.')).toBeInTheDocument();
+      expect(within(log).getByText('KG expansion: ok')).toBeInTheDocument();
+      expect(within(log).getByRole('button', { name: 'Source 1 The Stamp Act' })).toBeInTheDocument();
+      expect(within(log).getByRole('button', { name: 'View on Graph' })).toBeInTheDocument();
+      expect(screen.queryByText('Welcome to the AI Tutor!')).not.toBeInTheDocument();
+      expect(screen.queryByText(INTERRUPTED)).not.toBeInTheDocument();
+      expect(mockStream).not.toHaveBeenCalled();
+
+      // A new question continues the restored conversation
+      mockStreamResponse({ answer: 'They boycotted British goods.' });
+      await ask('How did the colonists respond?');
+
+      expect(await within(log).findByText('They boycotted British goods.')).toBeInTheDocument();
+      expect(within(log).getByText('A 1765 tax on printed paper in the colonies.')).toBeInTheDocument();
+      expect(useChatStore.getState().conversations.us_history.map((message) => message.id)).toEqual([
+        1, 2, 3, 4,
+      ]);
+    });
+
+    it('shows an answer cut off by a reload as interrupted, and Retry asks it again', async () => {
+      useAppStore.setState({ currentSubject: 'economics' });
+      saveConversations({
+        economics: [
+          gdpQuestion,
+          gdpAnswer,
+          { role: 'user', content: 'What causes inflation?' },
+          {
+            role: 'assistant',
+            content: 'Inflation rises when',
+            question: 'What causes inflation?',
+            isStreaming: true,
+          },
+        ],
+      });
+
+      render(<ChatPage />);
+
+      expect(screen.getByText('Inflation rises when')).toBeInTheDocument();
+      expect(screen.getByText(INTERRUPTED)).toBeInTheDocument();
+      expect(screen.getByRole('log')).toHaveAttribute('aria-busy', 'false');
+      expect(questionInput()).toBeEnabled();
+
+      mockStreamResponse({ answer: 'Too much money chasing too few goods.' });
+      await settle(() => fireEvent.click(screen.getByRole('button', { name: 'Retry' })));
+
+      expect(await screen.findByText('Too much money chasing too few goods.')).toBeInTheDocument();
+      expect(screen.queryByText(INTERRUPTED)).not.toBeInTheDocument();
+      expect(screen.queryByText('Inflation rises when')).not.toBeInTheDocument();
+      expect(mockStream).toHaveBeenCalledTimes(1);
+      expect(mockStream.mock.calls[0][0]).toEqual(
+        expect.objectContaining({ question: 'What causes inflation?' })
+      );
+      expect(mockStream.mock.calls[0][1]).toBe('economics');
+      // The answer is replaced in place: the question is not repeated
+      expect(screen.getAllByText('What causes inflation?')).toHaveLength(1);
+      expect(screen.getByText('The value of all final goods and services produced in a year.')).toBeInTheDocument();
+    });
+
+    it('keeps the conversation when the page is left and opened again', async () => {
+      mockStreamResponse({ answer: 'Test answer', expanded_concepts: ['Stamp Act'] });
+      const { unmount } = render(<ChatPage />);
+      await ask('My question');
+      await screen.findByText('Test answer');
+
+      unmount();
+      render(<ChatPage />);
+
+      expect(screen.getByText('My question')).toBeInTheDocument();
+      expect(screen.getByText('Test answer')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'View on Graph' })).toBeInTheDocument();
+      expect(mockStream).toHaveBeenCalledTimes(1);
+    });
+
+    it('marks an answer cut off by leaving the page as interrupted', async () => {
+      mockStreamCutOff('Partial answer');
+      const { unmount } = render(<ChatPage />);
+      await ask('My question');
+      await screen.findByText('Partial answer');
+
+      await act(async () => unmount());
+      render(<ChatPage />);
+
+      expect(screen.getByText('Partial answer')).toBeInTheDocument();
+      expect(screen.getByText(INTERRUPTED)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+      expect(questionInput()).toBeEnabled();
+      expect(savedConversation().us_history[1]).toEqual(
+        expect.objectContaining({ content: 'Partial answer', isStreaming: false, interrupted: true })
+      );
+    });
+
+    it('marks an answer cut off by a reload as interrupted, not as failed', async () => {
+      // The browser cancels the request on a reload; the page aborts it first on beforeunload
+      mockStreamCutOff('Partial answer');
+      render(<ChatPage />);
+      await ask('My question');
+      await screen.findByText('Partial answer');
+
+      await act(async () => {
+        window.dispatchEvent(new Event('beforeunload'));
+      });
+
+      expect(screen.getByText(INTERRUPTED)).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(savedConversation().us_history[1]).toEqual(
+        expect.objectContaining({ content: 'Partial answer', interrupted: true })
+      );
+    });
+
+    it('listens for beforeunload only while an answer streams', async () => {
+      const added = jest.spyOn(window, 'addEventListener');
+      const removed = jest.spyOn(window, 'removeEventListener');
+      const beforeUnload = (spy: jest.SpyInstance) =>
+        spy.mock.calls.filter(([type]) => type === 'beforeunload');
+      try {
+        let finishStream!: () => void;
+        mockStream.mockImplementation(
+          () =>
+            new Promise<void>((resolve) => {
+              finishStream = resolve;
+            })
+        );
+        render(<ChatPage />);
+        expect(beforeUnload(added)).toHaveLength(0);
+
+        await ask('My question');
+        expect(beforeUnload(added)).toHaveLength(1);
+        expect(beforeUnload(removed)).toHaveLength(0);
+
+        await act(async () => finishStream());
+        expect(beforeUnload(removed)).toHaveLength(1);
+        expect(beforeUnload(removed)[0][1]).toBe(beforeUnload(added)[0][1]);
+      } finally {
+        added.mockRestore();
+        removed.mockRestore();
+      }
+    });
+
+    it("shows the current subject's conversation", () => {
+      saveConversations({
+        us_history: [stampActQuestion, stampActAnswer],
+        economics: [gdpQuestion, gdpAnswer],
+      });
+
+      render(<ChatPage />);
+      expect(screen.getByText('What was the Stamp Act?')).toBeInTheDocument();
+      expect(screen.queryByText('What is GDP?')).not.toBeInTheDocument();
+
+      act(() => useAppStore.getState().setCurrentSubject('economics'));
+
+      expect(screen.getByText('What is GDP?')).toBeInTheDocument();
+      expect(screen.queryByText('What was the Stamp Act?')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('New conversation', () => {
+    it('is offered once there is a conversation', async () => {
+      mockStreamResponse({ answer: 'Test answer' });
+      render(<ChatPage />);
+      expect(screen.queryByRole('button', { name: 'New conversation' })).not.toBeInTheDocument();
+
+      await ask('My question');
+
+      expect(screen.getByRole('button', { name: 'New conversation' })).toBeInTheDocument();
+    });
+
+    it('clears the conversation after confirmation and moves focus to the question box', async () => {
+      saveConversations({
+        us_history: [stampActQuestion, stampActAnswer],
+        economics: [gdpQuestion, gdpAnswer],
+      });
+      render(<ChatPage />);
+      const newConversation = screen.getByRole('button', { name: 'New conversation' });
+
+      await userEvent.click(newConversation);
+      const dialog = screen.getByRole('dialog', { name: 'Start a new conversation?' });
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+      // Cancel keeps the conversation and returns focus to the button
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByText('What was the Stamp Act?')).toBeInTheDocument();
+      expect(newConversation).toHaveFocus();
+
+      await userEvent.click(newConversation);
+      await userEvent.click(screen.getByRole('button', { name: 'Clear conversation' }));
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByText('Welcome to the AI Tutor!')).toBeInTheDocument();
+      expect(screen.queryByText('What was the Stamp Act?')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'New conversation' })).not.toBeInTheDocument();
+      expect(questionInput()).toHaveFocus();
+      // Cleared in the tab's storage too; the other subject's conversation is kept
+      expect(Object.keys(savedConversation())).toEqual(['economics']);
+    });
+
+    it('stops an answer that is still streaming', async () => {
+      mockStreamCutOff('Partial answer');
+      render(<ChatPage />);
+      await ask('My question');
+      await screen.findByText('Partial answer');
+      const signal: AbortSignal = mockStream.mock.calls[0][3];
+
+      await userEvent.click(screen.getByRole('button', { name: 'New conversation' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Clear conversation' }));
+
+      expect(signal.aborted).toBe(true);
+      expect(screen.getByText('Welcome to the AI Tutor!')).toBeInTheDocument();
+      expect(screen.queryByText('Partial answer')).not.toBeInTheDocument();
+      expect(screen.getByRole('log')).toHaveAttribute('aria-busy', 'false');
+      expect(questionInput()).toBeEnabled();
+      expect(questionInput()).toHaveFocus();
+      expect(savedConversation()).toEqual({});
     });
   });
 });

@@ -64,7 +64,11 @@ unexpected error shows an error page with **Try again**.
   the browser (`localStorage` key `akg-preferences`) and survives a reload.
 - **AI Tutor** (`/chat`) streams answers and shows citations, a retrieval
   summary, the graph concepts used for retrieval, their related concepts (not
-  searched) and a KG expansion toggle.
+  searched) and a KG expansion toggle. Each subject's conversation is kept for
+  the browser tab (`sessionStorage` key `akg-chat`, the last 40 messages per
+  subject), so it survives navigation, Back and a reload. An answer cut off by
+  leaving or reloading the page is marked as interrupted, with **Retry**.
+  **New conversation** clears the current subject's conversation.
 - **Graph** colours edges by relationship type (`PREREQ`, `RELATED` and
   `COVERS`) and sizes nodes by importance.
 - **Assessment** generates topic-based questions, updates synthetic mastery

@@ -282,6 +282,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   question, and the demo scripts no longer ask "What caused the American
   Revolution?". That question stays in the golden set as a tracked failure
   until the retrieval fix.
+- The chat keeps its conversation across in-app navigation, "View on Graph",
+  Back and reloads
+  ([#355](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/355)).
+  Each subject's conversation is kept for the browser tab in `sessionStorage`
+  (key `akg-chat`, the last 40 messages per subject). It is restored after the
+  page's first render, and stored data that is malformed or from another
+  version is ignored. When `sessionStorage` is blocked or full, the chat keeps
+  working and a reload brings back only what could be stored. An answer cut off
+  by leaving or reloading the page while it streams shows as interrupted, with
+  Retry, which asks the same question again in the same bubble.
+  **New conversation** clears the current subject's conversation after a
+  confirmation and stops an answer that is still streaming.
 
 ## [0.3.0] - 2026-10-29
 

@@ -47,6 +47,9 @@ invented numbers.
 - [ ] The answer shows the textbook attribution
 - [ ] `/chat?question=...` asks the question on page load
 - [ ] If the API fails, an error appears in the conversation and the next question still works
+- [ ] The conversation is still there after "View on Graph" and Back, after a nav-link round trip and after a reload; each subject has its own
+- [ ] Reloading while an answer streams keeps the earlier messages and marks that answer as interrupted, with Retry
+- [ ] **New conversation** asks for confirmation and clears the current subject's conversation
 
 ## 4. Comparison (`/comparison`)
 

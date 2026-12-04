@@ -241,3 +241,229 @@ test.describe('Chat Page with a question in the URL', () => {
     );
   });
 });
+
+// #355: the conversation is kept in the tab (sessionStorage) across navigation and reloads
+test.describe('Chat conversation across navigation and reloads', () => {
+  const firstQuestion = 'Why did colonists oppose the Townshend Acts?';
+  const secondQuestion = 'What was the Stamp Act?';
+  const interrupted = 'This answer was interrupted before it finished.';
+
+  const conversationLog = (page: Page) => page.getByRole('log', { name: 'Conversation' });
+
+  async function askQuestion(page: Page, question: string) {
+    await questionInput(page).fill(question);
+    await page.getByRole('button', { name: 'Send' }).click();
+  }
+
+  /**
+   * Hydration errors: the production build reports a mismatch as an uncaught error (React
+   * error #418), a development build logs it to the console.
+   */
+  function watchHydrationErrors(page: Page): string[] {
+    const messages: string[] = [];
+    const record = (text: string) => {
+      if (/hydrat|react\.dev\/errors\/(418|423|425)\b/i.test(text)) messages.push(text);
+    };
+    page.on('pageerror', (error) => record(error.message));
+    page.on('console', (message) => {
+      if (['error', 'warning'].includes(message.type())) record(message.text());
+    });
+    return messages;
+  }
+
+  /**
+   * From the next page load on, records whether the welcome screen was in the page after any
+   * DOM update. Returns a function that reads the record.
+   */
+  async function watchWelcomeScreen(page: Page) {
+    await page.addInitScript(() => {
+      const record = () => {
+        if (document.body?.textContent?.includes('Welcome to the AI Tutor!')) {
+          (window as unknown as { welcomeShown: boolean }).welcomeShown = true;
+        }
+      };
+      new MutationObserver(record).observe(document, { childList: true, subtree: true });
+    });
+    return () =>
+      page.evaluate(() => (window as unknown as { welcomeShown?: boolean }).welcomeShown ?? false);
+  }
+
+  const savedConversation = (page: Page) =>
+    page.evaluate(() => JSON.parse(sessionStorage.getItem('akg-chat') ?? 'null'));
+
+  const returnPaths: Array<{ name: string; leaveAndReturn: (page: Page) => Promise<void> }> = [
+    {
+      name: 'View on Graph and Back',
+      leaveAndReturn: async (page) => {
+        await page.getByRole('button', { name: 'View on Graph' }).last().click();
+        await expect(page).toHaveURL('/graph');
+        await expect(page.getByText(/Highlighting 3 concepts/)).toBeVisible();
+        await page.goBack();
+      },
+    },
+    {
+      name: 'a reload',
+      leaveAndReturn: async (page) => {
+        await page.reload();
+      },
+    },
+    {
+      name: 'a nav-link round trip',
+      leaveAndReturn: async (page) => {
+        const nav = page.getByRole('navigation', { name: 'Main' });
+        await nav.getByRole('link', { name: 'Graph', exact: true }).click();
+        await expect(page).toHaveURL('/graph');
+        await nav.getByRole('link', { name: 'AI Tutor', exact: true }).click();
+      },
+    },
+  ];
+
+  for (const { name, leaveAndReturn } of returnPaths) {
+    test(`keeps the conversation after ${name}`, async ({ page, api }) => {
+      const hydrationErrors = watchHydrationErrors(page);
+      await page.goto('/chat');
+      const log = conversationLog(page);
+      await askQuestion(page, firstQuestion);
+      await expect(log.getByText(answerText)).toBeVisible();
+      await askQuestion(page, secondQuestion);
+      await expect(log.getByText(answerText)).toHaveCount(2);
+      await expect(questionInput(page)).toBeEnabled();
+
+      await leaveAndReturn(page);
+
+      await expect(page).toHaveURL('/chat');
+      await expect(log.getByText(firstQuestion, { exact: true })).toBeVisible();
+      await expect(log.getByText(secondQuestion, { exact: true })).toBeVisible();
+      const text = (await log.textContent()) ?? '';
+      expect(text.indexOf(firstQuestion)).toBeLessThan(text.indexOf(secondQuestion));
+      await expect(log.getByText(answerText)).toHaveCount(2);
+      await expect(log.getByRole('button', { name: 'View on Graph' })).toHaveCount(2);
+      await expect(log.getByRole('list', { name: 'Sources' })).toHaveCount(2);
+      await expect(log.getByText(interrupted)).toHaveCount(0);
+      await expect(page.getByRole('heading', { name: 'Welcome to the AI Tutor!' })).toHaveCount(0);
+      // Nothing was asked again
+      expect(api.calls('POST /ask/stream')).toHaveLength(2);
+      expect(hydrationErrors).toEqual([]);
+    });
+  }
+
+  test('restores the conversation on reload without showing the welcome screen first', async ({
+    page,
+  }) => {
+    await page.goto('/chat');
+    await askQuestion(page, firstQuestion);
+    await expect(conversationLog(page).getByText(answerText)).toBeVisible();
+    const welcomeShown = await watchWelcomeScreen(page);
+
+    await page.reload();
+
+    await expect(conversationLog(page).getByText(answerText)).toBeVisible();
+    expect(await welcomeShown()).toBe(false);
+  });
+
+  test('marks an answer cut off by a reload as interrupted, keeps the earlier messages and retries', async ({
+    page,
+    api,
+  }) => {
+    const hydrationErrors = watchHydrationErrors(page);
+    await page.goto('/chat');
+    const log = conversationLog(page);
+    await askQuestion(page, firstQuestion);
+    await expect(log.getByText(answerText)).toBeVisible();
+
+    // The second answer never arrives (a slow model) and the page is reloaded meanwhile
+    api.on('POST /ask/stream', () => new Promise<never>(() => {}));
+    await askQuestion(page, secondQuestion);
+    await expect(page.getByText('Thinking...')).toBeVisible();
+    await page.reload();
+
+    await expect(log.getByText(firstQuestion, { exact: true })).toBeVisible();
+    await expect(log.getByText(answerText)).toHaveCount(1);
+    await expect(log.getByText(secondQuestion, { exact: true })).toHaveCount(1);
+    await expect(log.getByText(interrupted)).toBeVisible();
+    // Only the complete answer shows its sources and graph concepts
+    await expect(log.getByRole('button', { name: 'View on Graph' })).toHaveCount(1);
+    await expect(page.getByText('Thinking...')).toHaveCount(0);
+    await expect(log).toHaveAttribute('aria-busy', 'false');
+    await expect(questionInput(page)).toBeEnabled();
+    expect(hydrationErrors).toEqual([]);
+
+    // Retry asks the same question in the same subject, in the same bubble
+    api.on('POST /ask/stream', () => ({ body: tutorStream(), contentType: 'text/event-stream' }));
+    await log.getByRole('button', { name: 'Retry' }).click();
+
+    await expect(log.getByText(answerText)).toHaveCount(2);
+    await expect(log.getByText(interrupted)).toHaveCount(0);
+    await expect(log.getByText(secondQuestion, { exact: true })).toHaveCount(1);
+    const requests = api.calls('POST /ask/stream');
+    expect(requests).toHaveLength(3);
+    expect(requests[2].postDataJSON()).toEqual({
+      question: secondQuestion,
+      use_kg_expansion: true,
+      top_k: 5,
+      subject: 'us_history',
+    });
+  });
+
+  test('marks an answer cut off by leaving the page as interrupted', async ({ page, api }) => {
+    await page.goto('/chat');
+    api.on('POST /ask/stream', () => new Promise<never>(() => {}));
+    await askQuestion(page, firstQuestion);
+    await expect(page.getByText('Thinking...')).toBeVisible();
+
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    await nav.getByRole('link', { name: 'Graph', exact: true }).click();
+    await expect(page).toHaveURL('/graph');
+    await nav.getByRole('link', { name: 'AI Tutor', exact: true }).click();
+
+    const log = conversationLog(page);
+    await expect(log.getByText(firstQuestion, { exact: true })).toBeVisible();
+    await expect(log.getByText(interrupted)).toBeVisible();
+    await expect(log.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    await expect(questionInput(page)).toBeEnabled();
+  });
+
+  test('New conversation clears the conversation, from the keyboard', async ({ page }) => {
+    await page.goto('/chat');
+    const log = conversationLog(page);
+    await askQuestion(page, firstQuestion);
+    await expect(log.getByText(answerText)).toBeVisible();
+
+    // Tab from the top of the page reaches the button
+    const newConversation = page.getByRole('button', { name: 'New conversation' });
+    await page.getByRole('link', { name: 'Skip to main content' }).focus();
+    for (let presses = 0; presses < 20; presses++) {
+      if (await newConversation.evaluate((button) => button === document.activeElement)) break;
+      await page.keyboard.press('Tab');
+    }
+    await expect(newConversation).toBeFocused();
+
+    // Escape cancels and returns focus to the button
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Start a new conversation?' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(newConversation).toBeFocused();
+    await expect(log.getByText(answerText)).toBeVisible();
+
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: 'Clear conversation' })).toBeFocused();
+    await page.keyboard.press('Enter');
+
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Welcome to the AI Tutor!' })).toBeVisible();
+    await expect(log.getByText(firstQuestion, { exact: true })).toHaveCount(0);
+    await expect(newConversation).toHaveCount(0);
+    await expect(questionInput(page)).toBeFocused();
+
+    // Cleared in the tab's storage too, so a reload does not bring it back
+    expect(await savedConversation(page)).toEqual({ state: { conversations: {} }, version: 1 });
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Welcome to the AI Tutor!' })).toBeVisible();
+    await expect(log.getByText(firstQuestion, { exact: true })).toHaveCount(0);
+  });
+});
