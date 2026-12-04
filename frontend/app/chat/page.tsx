@@ -4,6 +4,7 @@ import { Suspense, useEffect, useEffectEvent, useId, useRef, useState } from 're
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiClient } from '@/lib/api-client';
 import { describeError, isAbortError } from '@/lib/api-errors';
+import { examplesFor } from '@/lib/examples';
 import type { KGExpansionStatus, QuestionResponse, Source, StreamMetadata } from '@/lib/types';
 import {
   Send,
@@ -216,33 +217,7 @@ function ChatPageContent() {
     handleAskQuestion(input);
   };
 
-  const SUBJECT_EXAMPLES: Record<string, string[]> = {
-    us_history: [
-      'What caused the American Revolution?',
-      'Explain the significance of the Constitution',
-      'How did the Civil War affect American society?',
-      'What was the impact of Industrialization?',
-    ],
-    economics: [
-      'How do supply and demand determine prices?',
-      'What is the role of the Federal Reserve?',
-      'Explain the causes of inflation',
-      'What is comparative advantage in trade?',
-    ],
-    biology: [
-      'What is the process of photosynthesis?',
-      'How does DNA replication work?',
-      'Explain natural selection and evolution',
-      'What are the stages of cellular respiration?',
-    ],
-    world_history: [
-      'What caused the fall of the Roman Empire?',
-      'Explain the impact of the Renaissance',
-      'How did colonialism shape the modern world?',
-      'What were the causes of World War I?',
-    ],
-  };
-  const exampleQuestions = SUBJECT_EXAMPLES[currentSubject] || SUBJECT_EXAMPLES.us_history;
+  const exampleQuestions = examplesFor('chat', currentSubject);
 
   return (
     <div className={`flex ${PAGE_HEIGHT} flex-col bg-gray-50`}>

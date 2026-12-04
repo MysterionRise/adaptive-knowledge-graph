@@ -42,7 +42,7 @@ test.describe('Subject Switching — Integration', () => {
 
     // Verify US History examples are shown by default
     await expect(
-      page.getByText('What caused the American Revolution?')
+      page.getByText('Why was the Spanish-American War significant for U.S. foreign policy?')
     ).toBeVisible({ timeout: DATA_TIMEOUT });
 
     // Switch to Economics
@@ -56,7 +56,7 @@ test.describe('Subject Switching — Integration', () => {
 
     // US History example should no longer be visible
     await expect(
-      page.getByText('What caused the American Revolution?')
+      page.getByText('Why was the Spanish-American War significant for U.S. foreign policy?')
     ).not.toBeVisible();
   });
 });
