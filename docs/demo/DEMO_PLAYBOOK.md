@@ -31,6 +31,11 @@ make demo-eval
 make demo-client-check
 ```
 
+The gate asks the questions and quiz topics below and checks what the answers
+say; they are listed, with the rules, in
+[scripted_questions.yaml](scripted_questions.yaml). Change a question there
+when you change it here.
+
 Open:
 
 - `http://localhost:3000`

@@ -66,6 +66,15 @@ pull the Ollama model first.
    API after a commit: the gate rejects a report whose server commit differs
    from the checkout's.
 
+   The gate also asks the scripted chat questions, every US History chat
+   starter and the scripted quiz topics, and checks what the answers say. It
+   fails on a refusal or hedge, a missing expected term or section, sources of
+   which half or more are "Further Reading" or review questions, and a quiz
+   question that misses its topic or refers to "the text". Each failure names
+   the question and the rule. The questions and the rules are in
+   [scripted_questions.yaml](scripted_questions.yaml); when a script changes a
+   question, change it there in the same commit.
+
    The evaluation runs with the local model (the gate requires its digest). To
    answer with a hosted model during the demo, switch `.env` afterwards (see
    the [Model section of the 30-minute script](CLIENT_DEMO_30MIN.md#model))
@@ -121,3 +130,4 @@ successful KG or plain cases.
 | [CLIENT_PILOT_PROPOSAL.md](CLIENT_PILOT_PROPOSAL.md) | Outline for a 4–6 week pilot |
 | [TRUST_AND_PRIVACY.md](TRUST_AND_PRIVACY.md) | Data posture, privacy caveats and claims to avoid |
 | [PORTFOLIO_CASE_STUDY.md](PORTFOLIO_CASE_STUDY.md) | Case study: problem, design decisions, evidence and gaps |
+| [scripted_questions.yaml](scripted_questions.yaml) | The questions and quiz topics the scripts use, and what `make demo-client-check` requires of their answers |

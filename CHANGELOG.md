@@ -282,6 +282,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   question, and the demo scripts no longer ask "What caused the American
   Revolution?". That question stays in the golden set as a tracked failure
   until the retrieval fix.
+- `make demo-client-check` checks what the scripted demo answers say, not only
+  their shape
+  ([#361](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/361)).
+  It passed a refusal to "What caused the American Revolution?" and a quiz
+  question that began "According to the text". The gate now asks the chat
+  questions, the US History chat starters and the quiz topics listed in
+  `docs/demo/scripted_questions.yaml`, which the demo scripts point to, and
+  `scripts/demo_content_check.py` applies the rules listed there: no refusal
+  or hedge phrase, the expected terms and sections, fewer than half of the
+  sources from "Further Reading" or review questions, and quiz questions that
+  name their topic and do not refer to "the text" or "the passage". Each
+  failure names the question and the rule, and the old shape checks stay. The
+  quiz topics are the Assessment page's "The American Revolution" (the gate
+  asked "American Revolution" before) and "The Constitution". A test keeps the
+  file's starters equal to those in `frontend/lib/examples.ts`.
 
 ## [0.3.0] - 2026-10-29
 
