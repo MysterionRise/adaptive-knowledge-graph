@@ -289,8 +289,9 @@ test.describe('Comparison Page', () => {
     const plain = (await plainPanel(page).boundingBox())!;
     expect(plain.x).toBe(kg.x);
     expect(plain.y).toBeGreaterThanOrEqual(kg.y + kg.height);
-    // The navigation bar alone is wider than a phone until #359, so the page's own content is
-    // measured: nothing in it may reach past the window
+    // The page does not scroll sideways
+    expect(await pageWidth(page)).toBe(375);
+    // Nothing in the page's own content reaches past the window
     expect(await rightEdge(page.locator('#main-content'))).toBeLessThanOrEqual(375);
     // Nor may a source's title or text run past its own box, where the card would cut it off
     for (const panel of [kgPanel(page), plainPanel(page)]) {
