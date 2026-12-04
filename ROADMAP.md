@@ -105,9 +105,17 @@ playbook.
   to "the text"
   ([#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347),
   [#348](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/348),
-  [#349](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/349));
+  [#349](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/349)),
+  a chat that keeps its conversation across navigation, Back and reload
+  ([#355](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/355)),
+  both answers' sources on Compare, marked as shared or only on one side
+  ([#358](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/358)),
+  navigation that works on phones and tablets
+  ([#359](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/359))
+  and a demo gate that checks what the scripted answers say
+  ([#361](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/361));
   and the first final-split run under the protocol, reported in the README.
-  <!-- FILL (confirm after the release session, then delete this comment: the final-split run exists and the README table reports it; "December 2026" above is the month of the tag; and anything else that merged before the tag and belongs in this entry is named, for example a fix from the v0.4.1 entry below (#355, #358, #359, #361), which then moves to that entry's "Already in v0.4.0" sentence) -->
+  <!-- FILL (confirm after the release session, then delete this comment: the final-split run exists and the README table reports it; "December 2026" above is the month of the tag; and anything else that merged before the tag and belongs in this entry is named, for example a fix from the v0.4.1 entry below, which then moves to that entry's "Already in v0.4.0" sentence) -->
 
 ## Now: v0.4.1, QA follow-ups (December 2026)
 
@@ -116,6 +124,10 @@ Fixes from the QA pass of 16 November 2026, and
 [v0.4.1 milestone](https://github.com/MysterionRise/adaptive-knowledge-graph/milestone/6).
 A fix that merges before the v0.4.0 tag ships in v0.4.0. Already in v0.4.0:
 [#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351),
+[#355](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/355),
+[#358](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/358),
+[#359](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/359),
+[#361](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/361),
 part C049 of
 [#370](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/370)
 and the code changes for
@@ -128,21 +140,14 @@ generated quizzes, the American Revolution quiz preset and, for
 [#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347),
 varied base chunks across repeat quizzes.
 
-- Chat and Compare: the conversation kept across navigation, Back and reload
-  ([#355](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/355)),
-  follow-up questions answered with the conversation or marked as standalone
-  ([#356](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/356)),
-  honest expectations on Compare
-  ([#357](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/357)),
-  both sides' sources with a shared and only-this-side diff
-  ([#358](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/358))
-  and navigation that works on phones and tablets
-  ([#359](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/359)).
+- Chat and Compare: follow-up questions answered with the conversation or
+  marked as standalone
+  ([#356](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/356))
+  and honest expectations on Compare
+  ([#357](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/357)).
 - The demo and its evidence: the model and date of the latest evaluation on
   Demo Status
   ([#360](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/360)),
-  a `demo_client_check.sh` that checks what the scripted answers say
-  ([#361](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/361)),
   the hosted-model stack described truthfully in the demo material
   ([#362](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/362)),
   remote-mode reports that can pass the gate
