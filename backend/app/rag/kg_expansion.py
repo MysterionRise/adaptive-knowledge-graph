@@ -51,7 +51,10 @@ class KGLookupTimeout(TimeoutError):
 # thread and the request stops waiting at its deadline. A worker that outlives the deadline
 # stays blocked until its socket returns (Neo4j answers or the connection breaks), so at most
 # MAX_LOOKUP_WORKERS run at once. A call that finds them all busy waits for one within its own
-# deadline and then fails, instead of starting another thread.
+# deadline and then fails, instead of starting another thread. There is no server-side
+# transaction timeout (Query(timeout=...)): it cannot fire while the server is paused, which
+# is what the deadline is for. So a query that outlives its deadline on a server that still
+# answers keeps running there, and keeps its worker, until it ends.
 MAX_LOOKUP_WORKERS = 8
 _lookup_workers = threading.BoundedSemaphore(MAX_LOOKUP_WORKERS)
 

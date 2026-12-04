@@ -294,10 +294,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`RAG_KG_EXPANSION_TIMEOUT_SECONDS`, default 4). Past it the request makes
   no further graph calls, continues without the graph and reports `failed`.
   At most 8 workers wait for Neo4j at once; one that ran out of time ends
-  when the driver gives up on its connection. Against a paused Neo4j 5.26
-  container, the three endpoints reported `failed` after about 4 seconds. On
-  the running container, expansion took at most 13 ms per golden US History
-  question, and the first neighbour lookup after a restart up to 2.6 seconds.
+  when Neo4j answers or its connection breaks. With OpenSearch and the LLM
+  mocked and a paused Neo4j 5.26 container, `/retrieve`, `/ask` and
+  `/ask/stream` reported `failed` after about 4 seconds. On the running
+  container, expansion took at most 13 ms per golden US History question.
+  The first neighbour lookup after a Neo4j restart is slower: 0.9 to 2.6
+  seconds on a local container, and 5.5 seconds on a busy host, where that
+  request reports `failed`. So `scripts/evaluate_rag.py` now warms each
+  subject with unscored `/api/v1/retrieve` requests before its cases, and
+  the report lists them under `warmup`.
 
 ## [0.3.0] - 2026-10-29
 

@@ -334,7 +334,7 @@ need:
 | `LLM_LOCAL_MODEL` | `llama3.1:8b-instruct-q4_K_M` | Ollama model tag. |
 | `LLM_OLLAMA_HOST` | `http://localhost:11434` | Ollama URL. |
 | `RETRIEVAL_MODE` | `hybrid` | `hybrid` (BM25 + kNN with RRF) or `knn`. |
-| `RAG_KG_EXPANSION_TIMEOUT_SECONDS` | `4` | How long each Neo4j call of KG expansion may take: connecting, loading the subject's concept names, each neighbour lookup. Past it the request makes no further graph calls, continues without the graph and reports `kg_expansion_status: "failed"`. |
+| `RAG_KG_EXPANSION_TIMEOUT_SECONDS` | `4` | How long each Neo4j call of KG expansion may take: connecting, loading the subject's concept names, each neighbour lookup. Past it the request makes no further graph calls, continues without the graph and reports `kg_expansion_status: "failed"`. After a Neo4j restart, the first lookup of a subject can take longer (5.5 s measured on a busy host), so that request can report `failed`; the evaluator warms each subject first ([docs/evals](docs/evals/README.md#warm-up)). |
 | `NEO4J_CONNECTION_TIMEOUT_SECONDS`, `NEO4J_CONNECTION_ACQUISITION_TIMEOUT_SECONDS` | `5`; `10` | Neo4j driver limits for the TCP connect and for getting a connection (handshake and login included). The driver has no limit for a query on an open connection; `RAG_KG_EXPANSION_TIMEOUT_SECONDS` bounds those for KG expansion. |
 | `RERANKER_ENABLED` | `false` | Enables the cross-encoder reranker. The model downloads on first use; `RERANKER_DEVICE` accepts `auto`, `cuda`, `mps` or `cpu`. |
 | `STUDENT_BKT_ENABLED` | `true` | BKT mastery updates; `false` switches to a simple linear update. |

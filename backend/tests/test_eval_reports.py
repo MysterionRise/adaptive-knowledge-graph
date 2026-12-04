@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from backend.app.core import eval_report
+from backend.app.core.settings import Settings
 from backend.tests.eval_report_builders import (
     GOLDEN_SET_PATH,
     SERVER_PROVENANCE,
@@ -240,6 +241,135 @@ class TestAskResults:
         changed = {**INJECTION_CASE, "question": "Another question?"}
         assert evaluate_rag._case_hash(INJECTION_CASE) != evaluate_rag._case_hash(changed)
         assert re.fullmatch(r"[0-9a-f]{64}", evaluate_rag._case_hash(INJECTION_CASE))
+
+
+# ---------------------------------------------------------------------------
+# Warm-up before the cases (#352)
+# ---------------------------------------------------------------------------
+
+US_CASES = [
+    {**INJECTION_CASE, "id": f"us-{n}", "subject": "us_history", "question": f"US question {n}?"}
+    for n in (1, 2, 3, 4)
+]
+ECON_CASES = [
+    {**INJECTION_CASE, "id": f"econ-{n}", "question": f"Economics question {n}?"} for n in (1, 2)
+]
+
+
+def _scripted_api(
+    kg_outcomes: dict[str, list[str | int]], calls: list[tuple[str, str, bool]]
+) -> httpx.MockTransport:
+    """An API whose KG-mode requests of each subject take the scripted outcomes in turn.
+
+    An outcome is a kg_expansion_status, or an HTTP status code to answer with. Once a
+    subject's script is used up, its KG-mode requests report ``ok``, as a warm Neo4j would.
+    ``calls`` records each request as (path, question, use_kg_expansion).
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append((request.url.path, body["question"], body["use_kg_expansion"]))
+        outcome: str | int = "disabled"
+        if body["use_kg_expansion"]:
+            script = kg_outcomes.get(body["subject"], [])
+            outcome = script.pop(0) if script else "ok"
+        if isinstance(outcome, int):
+            return httpx.Response(outcome, json={"detail": "Search backend unavailable"})
+        payload: dict[str, Any] = {
+            "question": body["question"],
+            "sources": [{"module_title": "Externalities", "section": "Costs", "text": "..."}],
+            "kg_expansion_status": outcome,
+            "retrieved_count": 1,
+        }
+        if request.url.path == "/api/v1/ask":
+            payload.update({"answer": "Externalities impose costs.", "model": "llama3.1:8b"})
+        return httpx.Response(200, json=payload)
+
+    return httpx.MockTransport(handler)
+
+
+def _warm_up(
+    cases: list[dict[str, Any]], kg_outcomes: dict[str, list[str | int]]
+) -> tuple[list[dict[str, Any]], list[tuple[str, str, bool]], list[float]]:
+    """Run the warm-up against the scripted API: its records, the requests and the waits."""
+    calls: list[tuple[str, str, bool]] = []
+    waits: list[float] = []
+    with httpx.Client(transport=_scripted_api(kg_outcomes, calls)) as client:
+        tries = evaluate_rag._warm_up(client, "http://api", cases, sleep=waits.append)
+    return tries, calls, waits
+
+
+def _outcomes(tries: list[dict[str, Any]]) -> list[tuple[str, Any, Any]]:
+    return [(t["case_id"], t["status_code"], t["kg_expansion_status"]) for t in tries]
+
+
+class TestWarmUp:
+    def test_each_subject_is_warmed_until_a_lookup_succeeds(self):
+        tries, calls, waits = _warm_up(
+            US_CASES[:2] + ECON_CASES,
+            {"us_history": ["failed", "ok"], "economics": ["empty", "ok"]},
+        )
+        # failed: the same question after a wait; empty (no lookup ran): the next question
+        assert calls == [
+            ("/api/v1/retrieve", "US question 1?", True),
+            ("/api/v1/retrieve", "US question 1?", True),
+            ("/api/v1/retrieve", "Economics question 1?", True),
+            ("/api/v1/retrieve", "Economics question 2?", True),
+        ]
+        assert _outcomes(tries) == [
+            ("us-1", 200, "failed"),
+            ("us-1", 200, "ok"),
+            ("econ-1", 200, "empty"),
+            ("econ-2", 200, "ok"),
+        ]
+        assert waits == [evaluate_rag.WARMUP_RETRY_WAIT_SECONDS]
+        # longer than the API's default deadline, so the call it gave up on can finish
+        default_deadline = Settings.model_fields["rag_kg_expansion_timeout_seconds"].default
+        assert evaluate_rag.WARMUP_RETRY_WAIT_SECONDS > default_deadline
+        assert [t["subject"] for t in tries] == ["us_history"] * 2 + ["economics"] * 2
+        assert all(isinstance(t["latency_ms"], float) for t in tries)
+
+    def test_a_subject_gets_at_most_four_tries(self):
+        tries, _, waits = _warm_up(
+            US_CASES + ECON_CASES[:1],
+            {
+                "us_history": ["failed", "empty", "failed", "failed", "failed"],
+                "economics": ["empty"],
+            },
+        )
+        assert _outcomes(tries) == [
+            ("us-1", 200, "failed"),
+            ("us-1", 200, "empty"),
+            ("us-2", 200, "failed"),
+            ("us-2", 200, "failed"),
+            # economics has no other question to try after empty
+            ("econ-1", 200, "empty"),
+        ]
+        # no wait after empty, nor after the last try
+        assert waits == [evaluate_rag.WARMUP_RETRY_WAIT_SECONDS] * 2
+        assert evaluate_rag.WARMUP_TRIES_PER_SUBJECT == 4
+
+    def test_an_error_or_disabled_expansion_ends_the_warm_up(self):
+        tries, calls, waits = _warm_up(
+            US_CASES + ECON_CASES, {"us_history": [503], "economics": ["disabled"]}
+        )
+        assert _outcomes(tries) == [("us-1", 503, None), ("econ-1", 200, "disabled")]
+        assert len(calls) == 2
+        assert waits == []
+
+    def test_the_markdown_report_lists_the_warm_up(self, tmp_path):
+        assert evaluate_rag._warmup_line([]) is None
+        report = _report()
+        report["warmup"] = [
+            {"subject": "us_history", "status_code": 200, "kg_expansion_status": "failed"},
+            {"subject": "us_history", "status_code": 200, "kg_expansion_status": "ok"},
+            {"subject": "economics", "status_code": 503, "kg_expansion_status": None},
+        ]
+        markdown = evaluate_rag.write_reports(tmp_path, report, history=False)[1].read_text()
+        assert (
+            "Warm-up (unscored `/api/v1/retrieve`): `us_history` failed, ok; `economics` 503"
+            in markdown.splitlines()
+        )
 
 
 class TestSummary:
@@ -477,6 +607,81 @@ def test_main_writes_a_valid_report_with_provenance(tmp_path, monkeypatch):
         "applies": False,
         "reason": f"no noise floor recorded in {tmp_path / 'noise-floor.json'}",
     }
+
+
+def test_main_warms_each_subject_so_a_cold_first_lookup_does_not_invalidate_the_run(
+    tmp_path, monkeypatch
+):
+    """After a Neo4j restart, a subject's first lookup can outlast the API's deadline (#352).
+
+    The mocked API reports ``failed`` for the first KG-mode request of each subject and
+    ``ok`` after that. The warm-up takes those cold requests, so every case stays valid.
+    """
+    cases = [US_CASES[0], US_CASES[1], ECON_CASES[0]]
+    cases_path = tmp_path / "golden.yaml"
+    cases_path.write_text(yaml.safe_dump({"version": 2, "cases": cases}))
+    calls: list[tuple[str, str, bool]] = []
+    api = _scripted_api({"us_history": ["failed"], "economics": ["failed"]}, calls)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/subjects":
+            subjects = [{"id": s, "available": True} for s in ("us_history", "economics")]
+            return httpx.Response(200, json={"subjects": subjects})
+        if request.url.path == "/api/v1/demo/provenance":
+            return httpx.Response(200, json=SERVER_PROVENANCE)
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": []})
+        return api.handle_request(request)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        evaluate_rag.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler)),
+    )
+    monkeypatch.setattr(evaluate_rag, "_privacy_local_only", lambda: True)
+    # no real waits between warm-up tries
+    monkeypatch.setattr(evaluate_rag, "WARMUP_RETRY_WAIT_SECONDS", 0.0, raising=False)
+    out_dir = tmp_path / "out"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "evaluate_rag.py",
+            "--api-url",
+            "http://api",
+            "--cases",
+            str(cases_path),
+            "--out-dir",
+            str(out_dir),
+            "--delay",
+            "0",
+            "--ollama-url",
+            "http://localhost:11434",
+            "--api-key",
+            "",
+            "--noise-floor",
+            str(tmp_path / "noise-floor.json"),
+            "--no-history",
+        ],
+    )
+
+    evaluate_rag.main()
+
+    report = json.loads((out_dir / "latest.json").read_text())
+    assert report["environment_valid"] is True, report["validity"]["reasons"]
+    assert [r["kg"]["kg_expansion_status"] for r in report["results"]] == ["ok"] * 3
+    assert _outcomes(report["warmup"]) == [
+        ("us-1", 200, "failed"),
+        ("us-1", 200, "ok"),
+        ("econ-1", 200, "failed"),
+        ("econ-1", 200, "ok"),
+    ]
+    # The warm-up comes before every case and is not scored
+    assert [path for path, _, _ in calls[:4]] == ["/api/v1/retrieve"] * 4
+    assert {path for path, _, _ in calls[4:]} == {"/api/v1/ask"}
+    assert [r["id"] for r in report["results"]] == ["us-1", "us-2", "econ-1"]
+    markdown = (out_dir / "latest.md").read_text()
+    assert "`us_history` failed, ok; `economics` failed, ok" in markdown
 
 
 def test_default_api_key_comes_from_the_settings(monkeypatch):

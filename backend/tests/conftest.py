@@ -163,7 +163,16 @@ def setup_test_env(monkeypatch):
 
     clear_known_concepts_cache()
 
+    # Start and end every test with no cached Neo4j adapter: KG expansion uses a connected
+    # one directly (connected_neo4j_adapter, #352), which would bypass a test's mocked
+    # get_neo4j_adapter. Cleared without closing, since the adapters tests leave hold mocks.
+    from backend.app.kg.neo4j_adapter import _neo4j_adapters
+
+    _neo4j_adapters.clear()
+
     yield
+
+    _neo4j_adapters.clear()
 
     # Re-enable rate limiting after test
     limiter.enabled = True

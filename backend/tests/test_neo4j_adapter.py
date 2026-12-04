@@ -197,6 +197,8 @@ class TestConnect:
 
     @patch("backend.app.kg.neo4j_adapter.GraphDatabase")
     def test_connect_success(self, mock_graph_db):
+        from backend.app.core.settings import settings
+
         mock_driver = MagicMock()
         mock_session = MagicMock()
         mock_result = MagicMock()
@@ -218,8 +220,8 @@ class TestConnect:
         mock_graph_db.driver.assert_called_once_with(
             "bolt://localhost:7687",
             auth=("neo4j", "password"),
-            connection_timeout=5.0,
-            connection_acquisition_timeout=10.0,
+            connection_timeout=settings.neo4j_connection_timeout_seconds,
+            connection_acquisition_timeout=settings.neo4j_connection_acquisition_timeout_seconds,
         )
         # Verify the connection test query was executed
         mock_session.run.assert_called_once_with("RETURN 1 as test")
