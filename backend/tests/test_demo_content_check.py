@@ -990,6 +990,15 @@ ON_TOPIC_OPTIONS = ["The Stamp Act", "The Tea Act", "The Sugar Act", "The Quarte
         # A learner never sees the context either (#349), so naming it fails a quiz question
         "According to the provided context, why did colonists object to the Stamp Act?",
         "According to the given context, why did colonists object to the Stamp Act?",
+        # Plurals and the "provided" and "given" forms are listed one by one (whole words)
+        "According to the passages, why did colonists object to the Stamp Act?",
+        "According to these passages, why did colonists object to the Stamp Act?",
+        "According to the provided passages, why did colonists object to the Stamp Act?",
+        "According to the given passages, why did colonists object to the Stamp Act?",
+        "According to the given text, why did colonists object to the Stamp Act?",
+        "As the source describes, why did colonists object to the Stamp Act?",
+        "Which act do the excerpts say colonists objected to?",
+        "Which act do these excerpts say colonists objected to?",
     ],
 )
 def test_a_question_that_refers_to_an_unseen_text_fails(script, text):
@@ -1006,6 +1015,7 @@ def test_a_question_that_refers_to_an_unseen_text_fails(script, text):
         "What did the text of the Declaration of Independence list?",
         "Who was the author of Common Sense?",
         "In the context of the Revolution, what did the Sons of Liberty do?",
+        "What was the source of the colonists' objection to the Stamp Act?",
         "Which law did Parliament pass in 1765?",
     ],
 )

@@ -229,23 +229,32 @@ refusal_phrases:
   - "broader historical knowledge"
 
 # A quiz question, option or explanation that uses one of these refers to a text the student
-# never sees (#349). A phrase followed by "of" does not count: "the passage of the Stamp Act"
-# and "the text of the Constitution" are about the subject.
+# never sees (#349). A phrase followed by "of" does not count: "the passage of the Stamp Act",
+# "the text of the Constitution" and "the source of the conflict" are about the subject. Whole
+# words only, so list the plural and each "provided" or "given" form.
 unseen_text_phrases:
   - "the text"
   - "the passage"
+  - "the passages"
   - "the excerpt"
+  - "the excerpts"
   - "the author"
   - "the chapter"
   - "the context"
   - "the textbook"
   - "the source passage"
+  - "the source"
   - "the provided text"
+  - "the provided passages"
   - "the provided context"
+  - "the given text"
+  - "the given passages"
   - "the given context"
   - "this passage"
   - "this text"
   - "this excerpt"
+  - "these passages"
+  - "these excerpts"
 
 # A chat source whose 200-character preview has one of these headings on a line of its own is
 # a review block (questions, problems or a reference list), not teaching text. A source from a
