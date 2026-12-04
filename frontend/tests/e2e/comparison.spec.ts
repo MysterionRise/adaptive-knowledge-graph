@@ -1,11 +1,82 @@
-import { test, expect, plainRagAnswer, tutorAnswer } from './fixtures';
-import type { Page } from '@playwright/test';
+import { test, expect, plainRagAnswer, tutorAnswer, type ApiMock } from './fixtures';
+import type { Locator, Page } from '@playwright/test';
 
 const questionInput = (page: Page) =>
   page.getByLabel('Ask a question to compare both approaches:');
 const compareButton = (page: Page) => page.getByRole('button', { name: 'Compare Approaches' });
 const kgPanel = (page: Page) => page.getByRole('region', { name: 'With KG Expansion' });
 const plainPanel = (page: Page) => page.getByRole('region', { name: 'Regular RAG' });
+const sourceList = (panel: Locator) => panel.getByRole('list', { name: 'Sources' });
+const summary = (page: Page) => page.getByRole('region', { name: 'Source overlap' });
+
+const CHAPTER = 'Westward Expansion and the Slavery Debate';
+const source = (id: string, section: string) => ({
+  id,
+  text: `${section}: a passage on slavery and the territories after the Louisiana Purchase.`,
+  module_title: `${CHAPTER} - ${section}`,
+  chapter: CHAPTER,
+  section,
+  score: 0.03,
+});
+
+// Two retrievals that share four of their five passages (#358)
+const missouri = source('m50110_2', 'The Missouri Crisis');
+const purchase = source('m50094_5', 'Jefferson and the Louisiana Purchase');
+const kansas = source('m50135_1', 'The Kansas-Nebraska Act');
+const compromise = source('m50134_3', 'The Compromise of 1850');
+const africanAmericans = source(
+  'm50097_4',
+  'African Americans in the New Republic and the Long Fight over Slavery in the Territories'
+);
+const freeport = source('m50136_6', 'The Lincoln-Douglas Debates and the Freeport Doctrine');
+
+const overlapAnswers = {
+  kg: {
+    answer: 'The purchase reopened the slavery question [2], settled for a time in 1820 [1]; free Black Americans pressed against it [5].',
+    sources: [missouri, purchase, kansas, compromise, africanAmericans],
+  },
+  plain: {
+    answer: 'Expansion raised the question of slavery in the territories [1], and Douglas later answered it at Freeport [4].',
+    sources: [missouri, purchase, kansas, freeport, compromise],
+  },
+};
+
+/** Answer `POST /ask` with the two overlapping retrievals. */
+function answerWithOverlap(api: ApiMock) {
+  api.on('POST /ask', (request) => {
+    const { question, use_kg_expansion: useKg } = request.postDataJSON();
+    return {
+      json: {
+        question,
+        ...(useKg ? overlapAnswers.kg : overlapAnswers.plain),
+        expanded_concepts: useKg ? ['Louisiana Purchase', 'Slavery'] : null,
+        related_concepts: null,
+        kg_expansion_status: useKg ? 'ok' : 'disabled',
+        retrieved_count: 5,
+        model: 'llama3.1:8b-instruct-q4_K_M',
+        attribution: tutorAnswer.attribution,
+      },
+    };
+  });
+}
+
+async function compareOverlap(page: Page, api: ApiMock) {
+  answerWithOverlap(api);
+  await questionInput(page).fill('How did the Louisiana Purchase affect the debate over slavery?');
+  await compareButton(page).click();
+  await expect(summary(page)).toBeVisible();
+}
+
+/** The page's scroll width: wider than the window when the page scrolls sideways. */
+const pageWidth = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth);
+
+/** The right edge of the furthest-reaching element in `region`. */
+const rightEdge = (region: Locator) =>
+  region.evaluate((element) =>
+    Math.max(
+      ...[element, ...element.querySelectorAll('*')].map((node) => node.getBoundingClientRect().right)
+    )
+  );
 
 test.describe('Comparison Page', () => {
   test.beforeEach(async ({ page }) => {
@@ -54,9 +125,11 @@ test.describe('Comparison Page', () => {
 
     await expect(page.getByRole('heading', { name: 'With KG Expansion', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Regular RAG', exact: true })).toBeVisible();
-    // Answers are rendered as Markdown
+    // Answers are rendered as Markdown (the answer's list comes before the sources)
     await expect(kgPanel(page).locator('strong')).toHaveText('With prerequisite context:');
-    await expect(kgPanel(page).getByRole('listitem')).toHaveText(tutorAnswer.expanded_concepts);
+    await expect(kgPanel(page).getByRole('list').first().getByRole('listitem')).toHaveText(
+      tutorAnswer.expanded_concepts
+    );
     await expect(plainPanel(page).getByText(plainRagAnswer)).toBeVisible();
     await expect(kgPanel(page).getByText('Concepts used (2):')).toBeVisible();
     await expect(kgPanel(page).getByText('Related in the graph, not searched: Townshend Acts')).toBeVisible();
@@ -120,5 +193,110 @@ test.describe('Comparison Page', () => {
 
     await expect(plainPanel(page).getByText(plainRagAnswer)).toBeVisible();
     expect(api.calls('POST /ask')).toHaveLength(3);
+  });
+
+  test("lists both answers' sources and how far they overlap (#358)", async ({ page, api }) => {
+    await compareOverlap(page, api);
+
+    await expect(summary(page)).toContainText('4 of 5 passages shared');
+    await expect(summary(page)).toContainText('1 only with KG · 1 only without KG');
+    await expect(summary(page)).toContainText(/answers in [\d.]+ m?s with KG, [\d.]+ m?s without/);
+
+    await expect(sourceList(kgPanel(page)).getByRole('listitem')).toHaveText([
+      /^Source 1: \[1\] The Missouri Crisis Shared$/,
+      /^Source 2: \[2\] Jefferson and the Louisiana Purchase Shared$/,
+      /^Source 3: \[3\] The Kansas-Nebraska Act Shared$/,
+      /^Source 4: \[4\] The Compromise of 1850 Shared$/,
+      /^Source 5: \[5\] African Americans in the New Republic.* Only with KG$/,
+    ]);
+    await expect(sourceList(plainPanel(page)).getByRole('listitem')).toHaveText([
+      /^Source 1: \[1\] The Missouri Crisis Shared$/,
+      /^Source 2: \[2\] Jefferson and the Louisiana Purchase Shared$/,
+      /^Source 3: \[3\] The Kansas-Nebraska Act Shared$/,
+      /^Source 4: \[4\] The Lincoln-Douglas Debates and the Freeport Doctrine Only without KG$/,
+      /^Source 5: \[5\] The Compromise of 1850 Shared$/,
+    ]);
+
+    // Each [n] in an answer is the n-th source on its side
+    for (const [panel, { answer, sources }] of [
+      [kgPanel(page), overlapAnswers.kg],
+      [plainPanel(page), overlapAnswers.plain],
+    ] as const) {
+      const cited = [...answer.matchAll(/\[(\d+)\]/g)].map((match) => Number(match[1]));
+      expect(cited.length).toBeGreaterThan(1);
+      for (const n of cited) {
+        await expect(sourceList(panel).getByRole('listitem').nth(n - 1)).toContainText(
+          `[${n}] ${sources[n - 1].section}`
+        );
+      }
+    }
+
+    for (const panel of [kgPanel(page), plainPanel(page)]) {
+      await expect(panel.getByRole('definition').first()).toHaveText('4 of 5');
+      await expect(panel.getByText('llama3.1:8b-instruct-q4_K_M')).toBeVisible();
+    }
+  });
+
+  test('opens a source from the keyboard', async ({ page, api }) => {
+    await compareOverlap(page, api);
+    const [first, second] = [
+      sourceList(kgPanel(page)).getByRole('button').nth(0),
+      sourceList(kgPanel(page)).getByRole('button').nth(1),
+    ];
+
+    // The first source follows the Compare button in the tab order
+    await compareButton(page).focus();
+    await page.keyboard.press('Tab');
+    await expect(first).toBeFocused();
+    await expect(first).toHaveAccessibleName('Source 1: The Missouri Crisis Shared');
+    // A visible focus ring
+    expect(await first.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe('none');
+
+    await page.keyboard.press('Enter');
+    await expect(first).toHaveAttribute('aria-expanded', 'true');
+    const panel = page.locator(`[id="${await first.getAttribute('aria-controls')}"]`);
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText(CHAPTER);
+    await expect(panel).toContainText(missouri.text);
+
+    await page.keyboard.press('Tab');
+    await expect(second).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(second).toHaveAttribute('aria-expanded', 'true');
+    await expect(first).toHaveAttribute('aria-expanded', 'false');
+    await expect(panel).toBeHidden();
+
+    await page.keyboard.press('Enter');
+    await expect(second).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('stacks the answers at phone width without widening the page', async ({ page, api }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    // The navigation bar alone is wider than a phone until #359; the answers must add nothing
+    const widthBefore = await pageWidth(page);
+    await compareOverlap(page, api);
+    // The longest source title, opened
+    await sourceList(kgPanel(page)).getByRole('button').nth(4).click();
+
+    const kg = (await kgPanel(page).boundingBox())!;
+    const plain = (await plainPanel(page).boundingBox())!;
+    expect(plain.x).toBe(kg.x);
+    expect(plain.y).toBeGreaterThanOrEqual(kg.y + kg.height);
+    for (const region of [summary(page), kgPanel(page), plainPanel(page)]) {
+      expect(await rightEdge(region)).toBeLessThanOrEqual(375);
+    }
+    expect(await pageWidth(page)).toBe(widthBefore);
+  });
+
+  test('shows the answers side by side on a wide screen', async ({ page, api }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await compareOverlap(page, api);
+    await sourceList(plainPanel(page)).getByRole('button').nth(3).click();
+
+    const kg = (await kgPanel(page).boundingBox())!;
+    const plain = (await plainPanel(page).boundingBox())!;
+    expect(plain.y).toBe(kg.y);
+    expect(plain.x).toBeGreaterThan(kg.x + kg.width);
+    expect(await pageWidth(page)).toBe(1280);
   });
 });

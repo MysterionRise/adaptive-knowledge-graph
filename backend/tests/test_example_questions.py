@@ -103,7 +103,10 @@ def test_the_response_example_sources_look_like_the_api_returns_them():
         preview = source["text"].removesuffix("...")
         assert len(preview) == _SOURCE_PREVIEW_CHARS
         assert preview in prose
+        # A chunk id as the chunker writes it: the module id and the chunk's index
+        assert re.fullmatch(rf"{record['module_id']}_\d+", source["id"])
         chunk = {
+            "id": source["id"],
             "text": prose[prose.index(preview) :],
             "module_title": record["module_title"],
             "chapter": record["chapter"],

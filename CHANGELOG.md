@@ -111,6 +111,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   re-seed
   ([#215](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/215)).
   `ROADMAP.md` gains the track.
+- Compare shows both answers' sources
+  ([#358](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/358)).
+  Each answer lists its sources in the order the prompt numbered them, so
+  `[n]` in the answer is the n-th source, and a source opens to show its
+  chapter and text, as in the chat. A source both answers used is marked
+  "Shared", the others "Only with KG" or "Only without KG". A line above the
+  answers gives the overlap ("4 of 5 passages shared"), the passages each
+  side had alone and both answer times, measured in the browser. Each answer
+  now shows its shared sources, answer time and model instead of "Retrieved
+  Chunks", the same number on both sides, and "Concepts Used", always 0
+  without KG.
+  `/ask`, `/ask/stream` and `/retrieve` add each source's chunk `id`, which
+  Compare matches the sources by; a source without one (window retrieval) is
+  matched by section and text. Retrieval, the prompt and the answers are
+  unchanged.
 
 ### Changed
 
