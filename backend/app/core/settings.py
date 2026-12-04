@@ -260,6 +260,20 @@ class Settings(BaseSettings):
         ),
     )
 
+    # Quiz generation
+    quiz_topic_min_term_coverage: float = Field(
+        default=0.75,
+        gt=0.0,
+        le=1.0,
+        description=(
+            "Share of a quiz topic's content words (articles, conjunctions, prepositions, "
+            "question words and auxiliaries left out) that a retrieved passage must contain, "
+            "in its text, section or module title, to be used for the quiz; rounded up. 0.75 "
+            "needs every word of a topic of up to three words and allows one missing word "
+            "from four. At 0.5, 'Laffer Curve' would accept a passage on indifference curves."
+        ),
+    )
+
     # CORS (comma-separated lists; production refuses "*")
     cors_origins: str = "http://localhost:3000,http://localhost:3001"
     cors_allow_methods: str = "GET,POST,OPTIONS"

@@ -327,7 +327,7 @@ def test_concept_spelling_is_a_separate_key_today_and_flips_when_108_lands(monke
 SYSTEM_PROMPT_TEXT: dict[Band, tuple[str, ...]] = {
     "easy": (
         "Generate ONLY EASY questions with difficulty_score between 0.1 and 0.3",
-        "Test direct recall of facts stated in the text",
+        "Test direct recall of facts stated in the source passage",
         "Have one clearly correct answer that is explicitly stated",
         "Avoid requiring inference or connecting multiple concepts",
         "Use simple, straightforward language",
@@ -335,7 +335,7 @@ SYSTEM_PROMPT_TEXT: dict[Band, tuple[str, ...]] = {
     "medium": (
         "Generate ONLY MEDIUM difficulty questions with difficulty_score between 0.35 and 0.6",
         "Require understanding and application of concepts",
-        "May need connecting two related facts from the text",
+        "May need connecting two related facts from the source passage",
         "Test comprehension, not just memorization",
         "Have plausible distractors but a clear correct answer",
     ),
@@ -390,7 +390,11 @@ REQUEST_INVARIANTS: list[tuple[str, Any]] = [
     ("subject", "economics"),
 ]
 
-PASSAGE = "Fort Sumter fell in April 1861, and four more states left the Union."
+# The passage names the topics the route tests ask for (CONCEPT, its other spellings and
+# "Fort Sumter"), so it passes the quiz generator's topic floor (#347).
+PASSAGE = (
+    "The Civil War began when Fort Sumter fell in April 1861, and four more states left the Union."
+)
 
 # The stub returns this reply whatever band was asked for; the tests read the prompts only.
 LLM_REPLY = json.dumps(
@@ -646,7 +650,7 @@ def test_adaptive_request_reads_the_learner_store_and_writes_nothing(
     stored = _profile(0.55)
     learner_store.save_profile(stored)
     _adaptive_prompts(client, quiz_llm)
-    _adaptive_prompts(client, quiz_llm, topic="Unseen Concept")
+    _adaptive_prompts(client, quiz_llm, topic="Fort Sumter")  # not in the stored profile
 
     assert _stored_row_count(learner_store) == 1
     assert learner_store.get_profile(LEARNER) == stored

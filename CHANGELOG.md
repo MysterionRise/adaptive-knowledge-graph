@@ -280,6 +280,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through jest 30, tailwindcss 3 and `eslint-config-next` 16 and are not in the
   production bundle. No fixed release exists, so it is allowlisted until
   2027-01-31. The advisory job in CI failed on `main` because of it.
+- Quizzes are tied to their topic, their answer key is no longer guessable,
+  and their questions no longer refer to a text the student never sees
+  ([#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347),
+  [#348](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/348),
+  [#349](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/349)):
+  - **Topic.** The prompt names the topic and asks for questions about it. Of
+    10 retrieved chunks, the quiz uses the highest-ranked one that contains
+    the topic's words (`QUIZ_TOPIC_MIN_TERM_COVERAGE`, default 0.75, so a
+    topic of up to three words needs all of them). When none does, both quiz
+    routes answer the documented 404: "banana" no longer gets a quiz on
+    Hiroshima, nor "Laffer Curve" one on indifference curves. A topic without
+    a letter or a digit, such as two zero-width spaces, gets 422.
+  - **Answer key.** The options are shuffled on the server, with the
+    operating system's random source, and the correct answer's id moves with
+    its text, so each position is correct about a quarter of the time. The prompt example no longer puts the key on "b".
+    An LLM reply with duplicate option ids is an invalid reply (502).
+  - **Wording.** The prompt says the student never sees the source passage
+    or option letters, and forbids "the text", "the passage", "according to
+    the context" and similar phrases, and references to an option by letter
+    or position, in questions and explanations. The difficulty bands now say
+    "the source passage" instead of "the text". Options such as "All of the
+    above" are forbidden too, as the shuffle would move them.
 - The chat no longer scrolls the window to a blank page after a long answer
   ([#341](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/341)).
   The visually hidden "Source" labels of the source chips made the page
