@@ -164,3 +164,26 @@ def test_failing_request_does_not_log_header_values(log_dir, capsys, debug):
     for name, text in logs.items():
         for marker in (KEY, KEY[:8], "Headers(", UA):
             assert marker not in text, (name, marker)
+
+
+@pytest.mark.unit
+def test_rejected_api_keys_stay_out_of_the_logs(log_dir, capsys):
+    """A 401 logs that a key was missing or wrong, never the key that was sent.
+
+    A mistyped key is often a real key from another deployment.
+    """
+    wrong_key = "c049-wrong-key-3b8f2d6a9e1c4f7b"
+    app = create_app(Settings(_env_file=None, app_env="production", api_key=KEY))
+
+    with TestClient(app) as client:
+        missing = client.get("/api/v1/student/profile")
+        wrong = client.get("/api/v1/student/profile", headers={"X-API-Key": wrong_key})
+
+    assert missing.status_code == 401
+    assert wrong.status_code == 401
+    logs = _read_logs(capsys, log_dir)
+    assert "Missing API key in request" in logs["stdout"]
+    assert "Invalid API key attempt" in logs["stdout"]
+    for name, text in logs.items():
+        for marker in (wrong_key, wrong_key[:12], KEY, KEY[:8]):
+            assert marker not in text, (name, marker)

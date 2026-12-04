@@ -272,10 +272,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Logged errors no longer write the caller's `X-API-Key` to the logs
   ([#370](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/370)).
   Tracebacks showed the value of every variable on each line, request headers
-  included, on standard output and in `logs/error.log`. They now show the code
-  lines only, and the frames above the one that caught the error appear only
-  with `DEBUG=true`. `LOGURU_DIAGNOSE` and `LOGURU_BACKTRACE` no longer change
-  this.
+  included, on standard output, in `logs/error.log` and, with `DEBUG=true`, in
+  `logs/debug.log`. They now show the code lines only, also in debug mode, and
+  the frames above the one that caught the error appear only with
+  `DEBUG=true`. `LOGURU_DIAGNOSE` and `LOGURU_BACKTRACE` no longer change this.
+  A test checks that a rejected key stays out of the logs too.
 
 ## [0.3.0] - 2026-10-29
 
