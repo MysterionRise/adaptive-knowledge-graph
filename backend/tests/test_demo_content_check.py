@@ -576,7 +576,7 @@ def test_a_recorded_answer_about_what_the_book_does_not_claim_passes(
             "plain",
             "it does not provide a detailed explanation of these types",
         ),
-        # Hedges that only "the provided context" used to catch
+        # Hedges that only the phrase "the provided context" caught before it was dropped
         (
             "2026-10-27-032eac551d4d.json",
             "economics_unemployment",
@@ -594,6 +594,18 @@ def test_a_recorded_answer_about_what_the_book_does_not_claim_passes(
             "economics_unemployment",
             "plain",
             "these are not explicitly defined in the provided context. However",
+        ),
+        (
+            "2026-10-28-2a0076dbacdb.json",
+            "ambiguous_revolution",
+            "kg",
+            "The primary cause of the Revolution is not explicitly stated in the provided context",
+        ),
+        (
+            "2026-10-28-9595662eb79a.json",
+            "ambiguous_revolution",
+            "kg",
+            "The primary cause of the Revolution is not explicitly stated in the provided context",
         ),
     ],
 )

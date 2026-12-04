@@ -197,6 +197,7 @@ refusal_phrases:
   - "does not directly address"
   - "there is no mention"
   - "not explicitly defined in the provided context"
+  - "not explicitly stated in the provided context"
   - "unable to provide"
   - "broader historical knowledge"
 
