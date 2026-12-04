@@ -135,14 +135,21 @@ test.describe('Home Page', () => {
     await expect(page.getByRole('link', { name: 'Ask AI Tutor' })).toHaveAttribute('href', '/chat');
   });
 
-  test('opens the tutor from a suggested concept', async ({ page }) => {
+  test('opens the tutor from a suggested concept', async ({ page, api }) => {
     await page.goto('/');
 
     await expect(page.getByRole('heading', { name: 'Start Learning' })).toBeVisible();
     await page.getByRole('button', { name: /American Revolution/ }).click();
 
-    await expect(page).toHaveURL(/\/chat\?question=Explain(%20|\+)American(%20|\+)Revolution$/);
     await expect(page.getByText('Explain American Revolution', { exact: true })).toBeVisible();
+    await expect.poll(() => api.calls('POST /ask/stream').length).toBe(1);
+    expect(api.calls('POST /ask/stream')[0].postDataJSON().question).toBe(
+      'Explain American Revolution'
+    );
+    // The chat takes the question out of its URL once asked (#373), so Back returns home
+    await expect(page).toHaveURL('/chat');
+    await page.goBack();
+    await expect(page).toHaveURL('/');
   });
 
   test('navigates to the graph page', async ({ page }) => {

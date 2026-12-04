@@ -271,6 +271,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   On the seeded books, US History swaps "World War" and "Townshend" for "World
   War I" and "World War II"; Economics keeps the same 200 concepts. Four
   pending golden cases cover the world wars, the end of the Cold War and GDP.
+- The chat keeps its conversation across in-app navigation, "View on Graph",
+  Back and reloads
+  ([#355](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/355)).
+  Each subject's conversation is kept for the browser tab in `sessionStorage`
+  (key `akg-chat`, the last 40 messages per subject). It is restored after the
+  page's first render, and stored data that is malformed or from another
+  version is ignored. When `sessionStorage` is blocked or full, the chat keeps
+  working and a reload brings back only what could be stored. An answer cut off
+  by leaving or reloading the page while it streams shows as interrupted, with
+  Retry, which asks the same question again in the same bubble.
+  **New conversation** clears the current subject's conversation after a
+  confirmation and stops an answer that is still streaming. A question opened
+  from a link (`/chat?question=...`) is asked once and then taken out of the
+  URL, so a reload or Back to the chat no longer asks it again and adds it to
+  the conversation each time
+  ([#373](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/373)).
 - Learning paths, `/concepts/{c}/prerequisites` and `/concepts/{c}/dependents`
   listed a concept once for each path length that reached it
   ([#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351)).

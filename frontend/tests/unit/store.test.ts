@@ -1,5 +1,13 @@
 import { masteryLevelOf } from '@/lib/mastery';
-import { PREFERENCES_STORAGE_KEY, useAppStore } from '@/lib/store';
+import {
+  CHAT_STORAGE_KEY,
+  CHAT_STORAGE_VERSION,
+  MAX_STORED_MESSAGES,
+  PREFERENCES_STORAGE_KEY,
+  useAppStore,
+  useChatStore,
+  type ChatMessage,
+} from '@/lib/store';
 import { json, mockApi } from './helpers/mockApi';
 
 // The store talks to the backend through the real API client, answered by the routed mock.
@@ -409,5 +417,351 @@ describe('masteryLevelOf', () => {
 
     expect(masteryLevelOf(map, 'A')).toBe(0.9);
     expect(masteryLevelOf(map, 'B')).toBe(0.3);
+  });
+});
+
+describe('useChatStore', () => {
+  const stored = () => JSON.parse(sessionStorage.getItem(CHAT_STORAGE_KEY) ?? 'null');
+  const conversation = (subject: string) => useChatStore.getState().conversations[subject];
+
+  /** Save stored data as an earlier load of the page in this tab did. */
+  const saveRaw = (conversations: unknown, version: unknown = CHAT_STORAGE_VERSION) =>
+    sessionStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify({ state: { conversations }, version }));
+
+  /** A fresh copy of the store module, as after a page reload. */
+  function reloadChatStore() {
+    let store!: typeof useChatStore;
+    jest.isolateModules(() => {
+      store = require('@/lib/store').useChatStore;
+    });
+    return store;
+  }
+
+  /** A complete exchange: a question and its answer (without retrieval metadata). */
+  const exchange = (question: string, answer = `Answer to ${question}`) => [
+    { role: 'user', content: question },
+    { role: 'assistant', content: answer, question },
+  ];
+
+  const completeAnswer = {
+    role: 'assistant',
+    content: 'A 1765 tax on printed paper.',
+    question: 'What was the Stamp Act?',
+    response: {
+      question: 'What was the Stamp Act?',
+      answer: 'A 1765 tax on printed paper.',
+      sources: [{ text: 'Parliament passed the Stamp Act.', section: 'The Stamp Act', chapter: null }],
+      expanded_concepts: ['Stamp Act'],
+      related_concepts: null,
+      kg_expansion_status: 'ok',
+      retrieved_count: 1,
+      window_expanded_count: null,
+      model: 'llama3.1:8b',
+      attribution: 'OpenStax US History',
+    },
+  };
+
+  beforeEach(() => {
+    useChatStore.setState({ conversations: {} });
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    sessionStorage.clear();
+  });
+
+  describe('Persisting', () => {
+    it('adds a question with its streaming answer and saves it in sessionStorage', () => {
+      const answerId = useChatStore.getState().addExchange('us_history', 'Why?');
+
+      expect(answerId).toBe(2);
+      const messages: ChatMessage[] = [
+        { id: 1, role: 'user', content: 'Why?' },
+        { id: 2, role: 'assistant', content: '', question: 'Why?', isStreaming: true },
+      ];
+      expect(conversation('us_history')).toEqual(messages);
+      expect(stored()).toEqual({
+        state: { conversations: { us_history: messages } },
+        version: CHAT_STORAGE_VERSION,
+      });
+    });
+
+    it('saves each update of a message', () => {
+      const answerId = useChatStore.getState().addExchange('us_history', 'Why?');
+
+      useChatStore
+        .getState()
+        .updateMessage('us_history', answerId, (message) => ({ ...message, content: 'Because' }));
+
+      expect(conversation('us_history')[1].content).toBe('Because');
+      expect(stored().state.conversations.us_history[1].content).toBe('Because');
+    });
+
+    it('ignores an update of a message that is gone', () => {
+      const answerId = useChatStore.getState().addExchange('us_history', 'Why?');
+      useChatStore.getState().clearConversation('us_history');
+
+      useChatStore
+        .getState()
+        .updateMessage('us_history', answerId, (message) => ({ ...message, content: 'Late' }));
+
+      expect(useChatStore.getState().conversations).toEqual({});
+    });
+
+    it('keeps one conversation per subject', () => {
+      const { addExchange } = useChatStore.getState();
+
+      addExchange('us_history', 'What was the Stamp Act?');
+      addExchange('economics', 'What is GDP?');
+
+      expect(conversation('us_history').map((message) => message.content)).toEqual([
+        'What was the Stamp Act?',
+        '',
+      ]);
+      expect(conversation('economics').map((message) => message.content)).toEqual([
+        'What is GDP?',
+        '',
+      ]);
+      expect(Object.keys(stored().state.conversations)).toEqual(['us_history', 'economics']);
+    });
+
+    it('stores the last messages of each subject only', () => {
+      for (let index = 1; index <= 25; index++) {
+        useChatStore.getState().addExchange('us_history', `Question ${index}`);
+      }
+      useChatStore.getState().addExchange('economics', 'What is GDP?');
+
+      const saved = stored().state.conversations;
+      expect(saved.us_history).toHaveLength(MAX_STORED_MESSAGES);
+      // The 20 newest exchanges: the first five are left out
+      expect(saved.us_history[0]).toEqual({ id: 11, role: 'user', content: 'Question 6' });
+      expect(saved.us_history.at(-2).content).toBe('Question 25');
+      expect(saved.economics).toHaveLength(2);
+      // The page keeps showing the whole conversation
+      expect(conversation('us_history')).toHaveLength(50);
+    });
+
+    it('does not store an answer without its question at the start', () => {
+      const messages = [
+        { id: 1, role: 'user', content: 'Question 0' },
+        ...Array.from({ length: MAX_STORED_MESSAGES / 2 }, (_, index) => [
+          { id: 2 * index + 2, role: 'assistant', content: `Answer ${index}`, question: `Question ${index}` },
+          { id: 2 * index + 3, role: 'user', content: `Question ${index + 1}` },
+        ]).flat(),
+      ] as ChatMessage[];
+
+      useChatStore.setState({ conversations: { us_history: messages } });
+
+      const saved = stored().state.conversations.us_history;
+      expect(saved).toHaveLength(MAX_STORED_MESSAGES - 1);
+      expect(saved[0]).toEqual({ id: 3, role: 'user', content: 'Question 1' });
+    });
+  });
+
+  describe('Clearing', () => {
+    it('clears one subject, in memory and in sessionStorage', () => {
+      const { addExchange, clearConversation } = useChatStore.getState();
+      addExchange('us_history', 'What was the Stamp Act?');
+      addExchange('economics', 'What is GDP?');
+
+      clearConversation('us_history');
+
+      expect(useChatStore.getState().conversations.us_history).toBeUndefined();
+      expect(conversation('economics')).toHaveLength(2);
+      expect(Object.keys(stored().state.conversations)).toEqual(['economics']);
+    });
+
+    it('numbers a new conversation from the start', () => {
+      const { addExchange, clearConversation } = useChatStore.getState();
+      addExchange('us_history', 'First');
+      clearConversation('us_history');
+
+      expect(addExchange('us_history', 'Second')).toBe(2);
+    });
+  });
+
+  describe('Restoring', () => {
+    it('reads sessionStorage only when asked to, after the first render', async () => {
+      saveRaw({ us_history: exchange('What was the Stamp Act?') });
+      const getItem = jest.spyOn(Storage.prototype, 'getItem');
+
+      const store = reloadChatStore();
+
+      // Creating the store (also during server rendering) reads nothing
+      expect(store.getState().conversations).toEqual({});
+      expect(getItem).not.toHaveBeenCalledWith(CHAT_STORAGE_KEY);
+
+      await store.persist.rehydrate();
+
+      expect(store.getState().conversations.us_history.map((message) => message.content)).toEqual([
+        'What was the Stamp Act?',
+        'Answer to What was the Stamp Act?',
+      ]);
+    });
+
+    it('restores every subject after a reload, as saved', async () => {
+      const { addExchange, updateMessage } = useChatStore.getState();
+      const answerId = addExchange('us_history', 'What was the Stamp Act?');
+      updateMessage('us_history', answerId, () => ({ ...completeAnswer, id: answerId } as ChatMessage));
+      addExchange('economics', 'What is GDP?');
+      updateMessage('economics', 2, (message) => ({ ...message, isStreaming: false, error: 'Busy' }));
+
+      const store = reloadChatStore();
+      await store.persist.rehydrate();
+
+      expect(store.getState().conversations).toEqual({
+        us_history: [
+          { id: 1, role: 'user', content: 'What was the Stamp Act?' },
+          { ...completeAnswer, id: 2 },
+        ],
+        economics: [
+          { id: 1, role: 'user', content: 'What is GDP?' },
+          { id: 2, role: 'assistant', content: '', question: 'What is GDP?', error: 'Busy' },
+        ],
+      });
+    });
+
+    it('marks an answer that was still streaming as interrupted', async () => {
+      saveRaw({
+        us_history: [
+          { id: 1, role: 'user', content: 'Why?' },
+          { id: 2, role: 'assistant', content: 'Because', question: 'Why?', isStreaming: true },
+        ],
+      });
+
+      const store = reloadChatStore();
+      await store.persist.rehydrate();
+
+      expect(store.getState().conversations.us_history[1]).toEqual({
+        id: 2,
+        role: 'assistant',
+        content: 'Because',
+        question: 'Why?',
+        interrupted: true,
+      });
+    });
+
+    it('keeps a conversation in memory over its stored copy', async () => {
+      useChatStore.getState().addExchange('us_history', 'Newer question');
+      // An older copy, as left by a write that failed because storage was full
+      saveRaw({ us_history: exchange('Older question'), economics: exchange('What is GDP?') });
+
+      await useChatStore.persist.rehydrate();
+
+      expect(conversation('us_history')[0].content).toBe('Newer question');
+      expect(conversation('economics')[0].content).toBe('What is GDP?');
+    });
+
+    it('numbers the restored messages and continues after them', async () => {
+      saveRaw({
+        us_history: [
+          { id: 7, ...exchange('First')[0] },
+          { id: 7, ...exchange('First')[1] },
+        ],
+      });
+
+      await useChatStore.persist.rehydrate();
+
+      expect(conversation('us_history').map((message) => message.id)).toEqual([1, 2]);
+      expect(useChatStore.getState().addExchange('us_history', 'Second')).toBe(4);
+    });
+  });
+
+  describe('Malformed stored data', () => {
+    const valid = exchange('What was the Stamp Act?');
+
+    it.each([
+      ['corrupt JSON', '{not json'],
+      ['JSON null', 'null'],
+      ['a number', '42'],
+      ['no state', JSON.stringify({ version: CHAT_STORAGE_VERSION })],
+      [
+        'conversations that are a list',
+        JSON.stringify({ state: { conversations: [valid] }, version: CHAT_STORAGE_VERSION }),
+      ],
+    ])('restores nothing from %s', async (_label, raw) => {
+      sessionStorage.setItem(CHAT_STORAGE_KEY, raw);
+
+      await expect(useChatStore.persist.rehydrate()).resolves.toBeUndefined();
+
+      expect(useChatStore.getState().conversations).toEqual({});
+    });
+
+    it('leaves out invalid subjects and messages and keeps the rest', async () => {
+      const { response } = completeAnswer;
+      saveRaw({
+        us_history: [
+          ...valid,
+          { role: 'system', content: 'Unknown role' },
+          { role: 'user', content: 42 },
+          { role: 'user', content: 'Bad flag', interrupted: 'yes' },
+          'not a message',
+          { ...completeAnswer, response: { ...response, model: { name: 'llama' } } },
+          { ...completeAnswer, response: { ...response, sources: 'none' } },
+          { ...completeAnswer, response: { ...response, sources: [{ text: 1 }] } },
+          { ...completeAnswer, response: { ...response, related_concepts: [1, 2] } },
+          { ...completeAnswer, response: { ...response, kg_expansion_status: 'maybe' } },
+          { ...completeAnswer, response: { ...response, retrieved_count: '1' } },
+          completeAnswer,
+        ],
+        '<script>': valid,
+        // A computed key, so that it is an own property (and is stored)
+        ['__proto__']: valid,
+        economics: 'not a list',
+        biology: [{ role: 'user' }],
+      });
+
+      await useChatStore.persist.rehydrate();
+
+      const { conversations } = useChatStore.getState();
+      expect(Object.keys(conversations)).toEqual(['us_history']);
+      expect(conversations.us_history.map((message) => message.content)).toEqual([
+        'What was the Stamp Act?',
+        'Answer to What was the Stamp Act?',
+        'A 1765 tax on printed paper.',
+      ]);
+      expect(conversations.us_history[2].response).toEqual(response);
+      expect(Object.getPrototypeOf(conversations)).toBe(Object.prototype);
+    });
+
+    it('drops data stored by another version', async () => {
+      const error = jest.spyOn(console, 'error');
+      saveRaw({ us_history: valid }, CHAT_STORAGE_VERSION - 1);
+
+      await useChatStore.persist.rehydrate();
+
+      expect(useChatStore.getState().conversations).toEqual({});
+      expect(stored()).toEqual({ state: { conversations: {} }, version: CHAT_STORAGE_VERSION });
+      expect(error).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Without sessionStorage', () => {
+    it('keeps the conversation in memory when storage is full', () => {
+      jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      });
+
+      expect(() => useChatStore.getState().addExchange('us_history', 'Why?')).not.toThrow();
+
+      expect(conversation('us_history')).toHaveLength(2);
+      expect(sessionStorage.getItem(CHAT_STORAGE_KEY)).toBeNull();
+    });
+
+    it('restores nothing, without failing, when storage is blocked', async () => {
+      useChatStore.getState().addExchange('us_history', 'Why?');
+      jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+        throw new DOMException('Access is denied.', 'SecurityError');
+      });
+      jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('Access is denied.', 'SecurityError');
+      });
+
+      await expect(useChatStore.persist.rehydrate()).resolves.toBeUndefined();
+      useChatStore.getState().clearConversation('us_history');
+
+      expect(useChatStore.getState().conversations).toEqual({});
+    });
   });
 });

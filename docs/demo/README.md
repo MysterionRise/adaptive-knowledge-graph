@@ -97,7 +97,9 @@ walkthrough with the [asset capture checklist](DEMO_ASSET_CAPTURE.md).
    `cd frontend && npm run build && npm run start`.
 4. `make demo-client-check`.
 5. Open `/`, `/demo-status`, `/graph`, `/chat`, `/assessment` and `/docs`; ask
-   one question to warm the caches; `make demo-client-reset`.
+   one question to warm the caches, then clear it with **New conversation**
+   (the chat keeps its conversation for the browser tab, reloads included);
+   `make demo-client-reset`.
 6. Have the screenshots and the recording from the asset checklist open as a
    backup, close DevTools, mute notifications, set the browser zoom to 125%.
 

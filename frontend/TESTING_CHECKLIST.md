@@ -45,8 +45,11 @@ invented numbers.
 - [ ] The answer streams in, then shows citations, source snippets with scores and the model name
 - [ ] With KG expansion on, expanded concepts are listed; turning it off removes them
 - [ ] The answer shows the textbook attribution
-- [ ] `/chat?question=...` asks the question on page load
+- [ ] `/chat?question=...` asks the question on page load, once: the URL becomes `/chat`, and a reload or Back to the page does not ask it again
 - [ ] If the API fails, an error appears in the conversation and the next question still works
+- [ ] The conversation is still there after "View on Graph" and Back, after a nav-link round trip and after a reload; each subject has its own
+- [ ] Reloading while an answer streams keeps the earlier messages and marks that answer as interrupted, with Retry
+- [ ] **New conversation** asks for confirmation and clears the current subject's conversation
 
 ## 4. Comparison (`/comparison`)
 
@@ -91,6 +94,7 @@ invented numbers.
 - [ ] Images have alt text and icon-only buttons have accessible labels
 - [ ] Headings are in a logical order
 - [ ] Text contrast meets WCAG AA (check with the browser DevTools)
+- [ ] With a screen reader (NVDA or VoiceOver), reloading `/chat` does not read out the restored conversation, and a new answer is read out
 
 ## 10. Responsive layout
 
