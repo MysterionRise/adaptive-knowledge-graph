@@ -110,7 +110,7 @@ PY
 pass "Protected student profile is reachable"
 
 echo "Checking KG-RAG chat endpoint..."
-ASK_PAYLOAD='{"question":"What caused the American Revolution?","subject":"us_history","top_k":3,"use_kg_expansion":true}'
+ASK_PAYLOAD='{"question":"Why did colonists protest with the Boston Tea Party?","subject":"us_history","top_k":3,"use_kg_expansion":true}'
 curl -sf --max-time 120 "${json_headers[@]}" -d "$ASK_PAYLOAD" "$API_URL/api/v1/ask" > "$ASK_JSON" \
     || fail "KG-RAG ask endpoint failed"
 poetry run python - "$ASK_JSON" <<'PY'
