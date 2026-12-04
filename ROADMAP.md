@@ -100,8 +100,8 @@ playbook.
   learning paths that list each concept once
   ([#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351)),
   no variable values or API key in error tracebacks (part C049 of
-  [#370](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/370))
-  and quizzes tied to their topic, with shuffled options and no references
+  [#370](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/370)),
+  quizzes tied to their topic, with shuffled options and no references
   to "the text"
   ([#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347),
   [#348](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/348),

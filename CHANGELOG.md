@@ -119,6 +119,10 @@ From 0.3.0, with data seeded by that release:
   `/concepts/{c}/dependents` list each concept once; its `depth` or `level`
   is its longest distance within the depth limit
   ([#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351)).
+  Each source in `/ask`, `/ask/stream` and `/retrieve` gains `id`, the
+  chunk's id (null for a source from window retrieval), which Compare
+  matches the two answers' sources by
+  ([#358](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/358)).
 - **Quiz topics.** `/quiz/generate` and `/quiz/generate-adaptive` now build a
   quiz only from a retrieved passage that holds enough of the topic's words
   (`QUIZ_TOPIC_MIN_TERM_COVERAGE`, default 0.75), and answer 404 when none
