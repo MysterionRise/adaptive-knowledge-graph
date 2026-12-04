@@ -267,7 +267,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by leaving or reloading the page while it streams shows as interrupted, with
   Retry, which asks the same question again in the same bubble.
   **New conversation** clears the current subject's conversation after a
-  confirmation and stops an answer that is still streaming.
+  confirmation and stops an answer that is still streaming. A question opened
+  from a link (`/chat?question=...`) is asked once and then taken out of the
+  URL, so a reload or Back to the chat no longer asks it again and adds it to
+  the conversation each time
+  ([#373](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/373)).
 - Learning paths, `/concepts/{c}/prerequisites` and `/concepts/{c}/dependents`
   listed a concept once for each path length that reached it
   ([#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351)).

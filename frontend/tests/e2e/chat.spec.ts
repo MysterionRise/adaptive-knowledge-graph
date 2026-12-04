@@ -240,6 +240,61 @@ test.describe('Chat Page with a question in the URL', () => {
       'Explain the Constitution'
     );
   });
+
+  // #373 (C061): the conversation is kept in the tab (#355), so a question left in the URL
+  // would be asked again, and added again, on every reload and every Back to the page
+  test('asks it once: a reload, or View on Graph and Back, asks nothing again', async ({
+    page,
+    api,
+  }) => {
+    const log = page.getByRole('log', { name: 'Conversation' });
+    const question = log.getByText('Explain the Constitution', { exact: true });
+    // A question in the URL is asked in a task after the page has rendered: give it the time
+    const letPendingTasksRun = () =>
+      page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 250)));
+
+    await page.goto('/chat?question=Explain%20the%20Constitution');
+    await expect(log.getByText(answerText)).toBeVisible();
+    // Taken out of the URL once it is asked
+    await expect(page).toHaveURL('/chat');
+
+    await page.reload();
+    await expect(log.getByText(answerText)).toBeVisible();
+    await letPendingTasksRun();
+    await expect(question).toHaveCount(1);
+    expect(api.calls('POST /ask/stream')).toHaveLength(1);
+
+    await log.getByRole('button', { name: 'View on Graph' }).click();
+    await expect(page).toHaveURL('/graph');
+    await page.goBack();
+    await expect(page).toHaveURL('/chat');
+    await expect(log.getByText(answerText)).toBeVisible();
+    await letPendingTasksRun();
+    await expect(question).toHaveCount(1);
+    await expect(log.getByText(answerText)).toHaveCount(1);
+    expect(api.calls('POST /ask/stream')).toHaveLength(1);
+  });
+
+  test('keeps streaming the answer while the question leaves the URL', async ({ page, api }) => {
+    let sendAnswer = () => {};
+    const answerSent = new Promise<void>((resolve) => {
+      sendAnswer = resolve;
+    });
+    api.on('POST /ask/stream', async () => {
+      await answerSent;
+      return { body: tutorStream(), contentType: 'text/event-stream' };
+    });
+
+    await page.goto('/chat?question=Explain%20the%20Constitution');
+    await expect(page.getByText('Thinking...')).toBeVisible();
+    await expect(page).toHaveURL('/chat');
+    sendAnswer();
+
+    const log = page.getByRole('log', { name: 'Conversation' });
+    await expect(log.getByText(answerText)).toBeVisible();
+    await expect(log.getByText('This answer was interrupted before it finished.')).toHaveCount(0);
+    expect(api.calls('POST /ask/stream')).toHaveLength(1);
+  });
 });
 
 // #355: the conversation is kept in the tab (sessionStorage) across navigation and reloads

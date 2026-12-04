@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { apiClient } from '@/lib/api-client';
 import { describeError, isAbortError } from '@/lib/api-errors';
 import { examplesFor } from '@/lib/examples';
@@ -52,6 +52,8 @@ function TypingIndicator() {
 }
 
 function ChatPageContent() {
+  const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const initialQuestion = searchParams.get('question');
 
@@ -245,9 +247,17 @@ function ChatPageContent() {
     setInputFocusRequest((count) => count + 1);
   };
 
-  // Ask the question from the URL (e.g. "Ask the tutor" links). Deferred to a task so that the
-  // development-mode double mount of StrictMode asks it only once.
-  const askInitialQuestion = useEffectEvent((question: string) => handleAskQuestion(question));
+  // Ask the question from the URL (e.g. "Ask the tutor" links), then take it out of the URL:
+  // the conversation is kept, so a reload or Back to `?question=` would ask it again each time
+  // (#373). Other parameters stay. Deferred to a task so that the development-mode double mount
+  // of StrictMode asks it only once.
+  const askInitialQuestion = useEffectEvent((question: string) => {
+    handleAskQuestion(question);
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete('question');
+    const query = params.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  });
   useEffect(() => {
     if (!initialQuestion) return;
     const timer = setTimeout(() => askInitialQuestion(initialQuestion), 0);

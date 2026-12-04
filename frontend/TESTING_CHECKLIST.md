@@ -45,7 +45,7 @@ invented numbers.
 - [ ] The answer streams in, then shows citations, source snippets with scores and the model name
 - [ ] With KG expansion on, expanded concepts are listed; turning it off removes them
 - [ ] The answer shows the textbook attribution
-- [ ] `/chat?question=...` asks the question on page load
+- [ ] `/chat?question=...` asks the question on page load, once: the URL becomes `/chat`, and a reload or Back to the page does not ask it again
 - [ ] If the API fails, an error appears in the conversation and the next question still works
 - [ ] The conversation is still there after "View on Graph" and Back, after a nav-link round trip and after a reload; each subject has its own
 - [ ] Reloading while an answer streams keeps the earlier messages and marks that answer as interrupted, with Retry

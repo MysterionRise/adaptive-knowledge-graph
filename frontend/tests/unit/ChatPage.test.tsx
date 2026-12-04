@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ChatPage from '@/app/chat/page';
@@ -16,14 +17,16 @@ jest.mock('@/lib/api-client', () => ({
 
 // Mock next/navigation
 const mockPush = jest.fn();
-const mockSearchParams = new URLSearchParams();
+const mockReplace = jest.fn();
+let mockSearchParams = new URLSearchParams();
 jest.mock('next/navigation', () => ({
   useRouter: () => ({
     push: mockPush,
-    replace: jest.fn(),
+    replace: mockReplace,
     prefetch: jest.fn(),
     back: jest.fn(),
   }),
+  usePathname: () => '/chat',
   useSearchParams: () => mockSearchParams,
 }));
 
@@ -187,7 +190,7 @@ describe('ChatPage', () => {
     // The conversations live in a store that outlives the page, and in sessionStorage
     useChatStore.setState({ conversations: {} });
     sessionStorage.clear();
-    mockSearchParams.delete('question');
+    mockSearchParams = new URLSearchParams();
   });
 
   describe('Initial Rendering', () => {
@@ -389,9 +392,59 @@ describe('ChatPage', () => {
         act(() => jest.runOnlyPendingTimers());
 
         expect(mockStream).not.toHaveBeenCalled();
+        expect(mockReplace).not.toHaveBeenCalled();
       } finally {
         jest.useRealTimers();
       }
+    });
+
+    // #373 (C061): the conversation is kept, so the question must not stay in the URL
+    it('takes the question out of the URL once it is asked', async () => {
+      mockSearchParams.set('question', 'Explain the Constitution');
+      mockStreamResponse({ answer: 'The Constitution is...' });
+
+      render(
+        <StrictMode>
+          <ChatPage />
+        </StrictMode>
+      );
+
+      expect(await screen.findByText('The Constitution is...')).toBeInTheDocument();
+      expect(mockStream).toHaveBeenCalledTimes(1);
+      expect(mockReplace).toHaveBeenCalledTimes(1);
+      expect(mockReplace).toHaveBeenCalledWith('/chat', { scroll: false });
+    });
+
+    it('keeps the other parameters in the URL', async () => {
+      mockSearchParams = new URLSearchParams({ from: 'home', question: 'Explain the Constitution' });
+      mockStreamResponse({ answer: 'The Constitution is...' });
+
+      render(<ChatPage />);
+
+      expect(await screen.findByText('The Constitution is...')).toBeInTheDocument();
+      expect(mockReplace).toHaveBeenCalledWith('/chat?from=home', { scroll: false });
+    });
+
+    it('asks nothing again when the page is opened again, as on Back or a reload', async () => {
+      // The router updates the URL that the page reads
+      mockReplace.mockImplementation((url: string) => {
+        mockSearchParams = new URLSearchParams(url.split('?')[1] ?? '');
+      });
+      mockSearchParams.set('question', 'Explain the Constitution');
+      mockStreamResponse({ answer: 'The Constitution is...' });
+
+      const { unmount } = render(<ChatPage />);
+      expect(await screen.findByText('The Constitution is...')).toBeInTheDocument();
+      unmount();
+
+      render(<ChatPage />);
+
+      expect(await screen.findByText('The Constitution is...')).toBeInTheDocument();
+      // Give a question from the URL the time to be asked (it is deferred to a task)
+      await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+      expect(screen.getAllByText('Explain the Constitution')).toHaveLength(1);
+      expect(screen.getAllByText('The Constitution is...')).toHaveLength(1);
+      expect(mockStream).toHaveBeenCalledTimes(1);
     });
   });
 
