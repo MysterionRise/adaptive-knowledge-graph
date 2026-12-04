@@ -438,6 +438,28 @@ describe('ComparisonPage', () => {
       ).toBeTruthy();
     });
 
+    it('words the timing note so that it holds after a retry', async () => {
+      let plainAttempts = 0;
+      answerWith(
+        () => Promise.resolve(kgAnswer),
+        () =>
+          ++plainAttempts === 1
+            ? Promise.reject(new ApiError('http', 'LLM service temporarily unavailable', { status: 503 }))
+            : Promise.resolve(plainAnswer)
+      );
+      render(<ComparisonPage />);
+      compare();
+
+      // A retry sends only the failed question, so the two did not run at the same time
+      fireEvent.click(await within(plainPanel()).findByRole('button', { name: 'Retry' }));
+      await within(plainPanel()).findByTestId('markdown');
+
+      expect(summary()).toHaveTextContent(
+        'Times run from sending the question to the full answer, measured in this browser. ' +
+          'When both questions run at once, a model that answers one at a time makes the other wait.'
+      );
+    });
+
     it('leaves the sources unmarked while the other answer is missing', async () => {
       answerWith(
         () => Promise.resolve(kgAnswer),

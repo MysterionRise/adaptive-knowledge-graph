@@ -154,10 +154,10 @@ class QuestionResponse(BaseModel):
                     "sources": [
                         {
                             "id": "m50022_1",
-                            "text": "They understood that Parliament had again asserted its "
-                            "right to impose taxes without representation, and they feared the "
-                            "Tea Act was designed to seduce them into conceding this important "
-                            "principle by ...",
+                            "text": "p Act or the 1767 Townshend Acts. Colonists who had joined "
+                            "in protest against those earlier acts renewed their efforts in 1773. "
+                            "They understood that Parliament had again asserted its right to "
+                            "impose t...",
                             "module_title": "Imperial Reforms and Colonial Protests, "
                             "1763-1774 - The Destruction of the Tea and the Coercive Acts",
                             "chapter": "Imperial Reforms and Colonial Protests, 1763-1774",
@@ -165,11 +165,11 @@ class QuestionResponse(BaseModel):
                             "score": 0.032,
                         },
                         {
-                            "id": "m50022_20",
-                            "text": "On December 16, just as the Dartmouth’s deadline "
-                            "approached, townspeople gathered at the Old South Meeting House "
-                            "determined to take action. From this gathering, a group of Sons of "
-                            "Liberty and their fo...",
+                            "id": "m50022_21",
+                            "text": "16, just as the Dartmouth’s deadline approached, townspeople "
+                            "gathered at the Old South Meeting House determined to take action. "
+                            "From this gathering, a group of Sons of Liberty and their followers "
+                            "appr...",
                             "module_title": "Imperial Reforms and Colonial Protests, "
                             "1763-1774 - The Destruction of the Tea and the Coercive Acts",
                             "chapter": "Imperial Reforms and Colonial Protests, 1763-1774",

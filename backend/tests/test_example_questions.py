@@ -21,8 +21,8 @@ from backend.app.api.routes.ask import (
     QuestionResponse,
     _format_sources,
 )
-from backend.app.kg.markup import clean_text
 from backend.app.main import app
+from backend.app.rag.chunker import chunk_for_rag
 
 pytestmark = pytest.mark.unit
 
@@ -99,21 +99,13 @@ def test_the_response_example_sources_look_like_the_api_returns_them():
         record = modules[source["module_title"]]
         assert source["section"] in case["expected_sources"]
         assert record["book_title"] == "US History"
-        prose = clean_text(record["text"])
-        preview = source["text"].removesuffix("...")
-        assert len(preview) == _SOURCE_PREVIEW_CHARS
-        assert preview in prose
-        # A chunk id as the chunker writes it: the module id and the chunk's index
-        assert re.fullmatch(rf"{record['module_id']}_\d+", source["id"])
-        chunk = {
-            "id": source["id"],
-            "text": prose[prose.index(preview) :],
-            "module_title": record["module_title"],
-            "chapter": record["chapter"],
-            "section": record["section"],
-            "score": source["score"],
-        }
-        assert _format_sources([chunk]) == [source]
+        # The chunk the id names, cut as the indexer cuts the module: the example shows the
+        # source the API returns for it, a preview of the chunk's first characters
+        chunks, _ = chunk_for_rag([record])
+        chunk = next((chunk for chunk in chunks if chunk["id"] == source["id"]), None)
+        assert chunk is not None
+        assert source["text"] == chunk["text"][:_SOURCE_PREVIEW_CHARS] + "..."
+        assert _format_sources([{**chunk, "score": source["score"]}]) == [source]
 
 
 def test_the_demo_check_asks_the_golden_question():

@@ -299,8 +299,8 @@ function OverlapSummary({
         {`answers in ${formatLatency(kg.latencyMs)} with KG, ${formatLatency(plain.latencyMs)} without`}
       </p>
       <p className="mt-1 text-xs text-gray-500">
-        Times run from sending the question to the full answer, measured in this browser. Both
-        questions go out together, so a model that answers one at a time makes the other wait.
+        Times run from sending the question to the full answer, measured in this browser. When
+        both questions run at once, a model that answers one at a time makes the other wait.
       </p>
     </section>
   );

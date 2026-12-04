@@ -78,6 +78,15 @@ const rightEdge = (region: Locator) =>
     )
   );
 
+/** The text of each element in `region` whose content is wider than its own box. */
+const overflowing = (region: Locator) =>
+  region.evaluate((element) =>
+    [...element.querySelectorAll('*')]
+      // Screen-reader text sits in a 1 px box on purpose
+      .filter((node) => node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)
+      .map((node) => node.textContent)
+  );
+
 test.describe('Comparison Page', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/comparison');
@@ -272,8 +281,6 @@ test.describe('Comparison Page', () => {
 
   test('stacks the answers at phone width without widening the page', async ({ page, api }) => {
     await page.setViewportSize({ width: 375, height: 812 });
-    // The navigation bar alone is wider than a phone until #359; the answers must add nothing
-    const widthBefore = await pageWidth(page);
     await compareOverlap(page, api);
     // The longest source title, opened
     await sourceList(kgPanel(page)).getByRole('button').nth(4).click();
@@ -282,10 +289,13 @@ test.describe('Comparison Page', () => {
     const plain = (await plainPanel(page).boundingBox())!;
     expect(plain.x).toBe(kg.x);
     expect(plain.y).toBeGreaterThanOrEqual(kg.y + kg.height);
-    for (const region of [summary(page), kgPanel(page), plainPanel(page)]) {
-      expect(await rightEdge(region)).toBeLessThanOrEqual(375);
+    // The navigation bar alone is wider than a phone until #359, so the page's own content is
+    // measured: nothing in it may reach past the window
+    expect(await rightEdge(page.locator('#main-content'))).toBeLessThanOrEqual(375);
+    // Nor may a source's title or text run past its own box, where the card would cut it off
+    for (const panel of [kgPanel(page), plainPanel(page)]) {
+      expect(await overflowing(sourceList(panel))).toEqual([]);
     }
-    expect(await pageWidth(page)).toBe(widthBefore);
   });
 
   test('shows the answers side by side on a wide screen', async ({ page, api }) => {
