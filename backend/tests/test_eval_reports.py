@@ -1297,6 +1297,12 @@ def _warmed(report: dict[str, Any]) -> dict[str, Any]:
     return warmed
 
 
+def _bare(report: dict[str, Any]) -> dict[str, Any]:
+    bare = copy.deepcopy(report)
+    bare.pop("warmup", None)
+    return bare
+
+
 class TestReportsWithAWarmUp:
     """The ``warmup`` key is additive (schema 2): the readers judge a report by its cases.
 
@@ -1342,31 +1348,37 @@ class TestReportsWithAWarmUp:
         assert rescored["summary"] == report["summary"]
         assert rescore_eval.changes(report, rescored) == {"summary": [], "results": []}
 
-    def test_committed_reports_are_judged_and_compared_alike_with_a_warm_up(self):
-        """Adding the key to any committed report changes no verdict and no comparison.
+    @staticmethod
+    def _assert_judged_alike(report: dict[str, Any], latest: dict[str, Any], name: str) -> None:
+        """The report is judged and compared the same with and without a ``warmup`` key."""
+        warmed, bare = _warmed(report), _bare(report)
+        for allow_partial in (False, True):
+            assert eval_report.report_errors(
+                warmed, allow_partial=allow_partial
+            ) == eval_report.report_errors(bare, allow_partial=allow_partial), name
+        assert check_demo_eval.checkout_errors(warmed) == check_demo_eval.checkout_errors(bare), (
+            name
+        )
+        assert compare_evals.compare(latest, warmed) == compare_evals.compare(latest, bare), name
+        assert compare_evals.compare(warmed, latest) == compare_evals.compare(bare, latest), name
 
-        The committed reports need not be demo-ready (a development tree may hold stale
-        evidence); only the effect of the key is checked.
+    def test_committed_reports_are_judged_and_compared_alike_with_a_warm_up(self):
+        """Adding or dropping the key on any committed report changes no verdict or comparison.
+
+        Reports committed before #352 have no key and later ones have it; both kinds are
+        checked the same way. The committed reports need not be demo-ready (a development
+        tree may hold stale evidence); only the effect of the key is checked.
         """
         assert len(COMMITTED_REPORTS) > 1
         latest = json.loads(COMMITTED_REPORTS[-1].read_text(encoding="utf-8"))
         for path in COMMITTED_REPORTS:
             report = json.loads(path.read_text(encoding="utf-8"))
-            assert "warmup" not in report, path.name
-            warmed = _warmed(report)
-            for allow_partial in (False, True):
-                assert eval_report.report_errors(
-                    warmed, allow_partial=allow_partial
-                ) == eval_report.report_errors(report, allow_partial=allow_partial), path.name
-            assert check_demo_eval.checkout_errors(warmed) == check_demo_eval.checkout_errors(
-                report
-            ), path.name
-            assert compare_evals.compare(latest, warmed) == compare_evals.compare(latest, report), (
-                path.name
-            )
-            assert compare_evals.compare(warmed, latest) == compare_evals.compare(report, latest), (
-                path.name
-            )
+            self._assert_judged_alike(report, latest, path.name)
+
+    def test_a_committed_report_that_already_has_a_warm_up_is_checked_the_same_way(self):
+        """The next ``make demo-eval`` commits a ``latest.json`` that carries the key."""
+        latest = _warmed(json.loads(COMMITTED_REPORTS[-1].read_text(encoding="utf-8")))
+        self._assert_judged_alike(latest, latest, "latest.json with a warm-up")
 
 
 # ---------------------------------------------------------------------------
