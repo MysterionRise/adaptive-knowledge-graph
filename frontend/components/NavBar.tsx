@@ -264,10 +264,12 @@ export default function NavBar() {
         >
           {/* The list scrolls on narrow screens; the container must not clip the picker's listbox.
               The padding at the end lets it scroll past the last link: the browser rounds the
-              scroll range to whole pixels, which could leave part of a pixel of that link out. */}
+              scroll range to whole pixels, which could leave part of a pixel of that link out.
+              The negative margin takes the padding back out of the list's width, so the links
+              fit from the same window width as without it (no scrollbar for padding alone). */}
           <ul
             ref={listRef}
-            className="flex flex-col gap-1 md:min-w-0 md:flex-1 md:flex-row md:items-center md:overflow-x-auto md:pr-1"
+            className="flex flex-col gap-1 md:min-w-0 md:flex-1 md:flex-row md:items-center md:overflow-x-auto md:-mr-1 md:pr-1"
           >
             {NAV_LINKS.map(({ href, label }) => {
               const active = isActive(pathname, href);

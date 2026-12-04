@@ -448,7 +448,8 @@ test.describe('Navigation bar at 900x600', () => {
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       );
     // The links do not fit, and the current page's link is the first. How far the list can
-    // scroll depends on the font: about 55 pixels with DejaVu Sans, 85 with Inter.
+    // scroll depends on the font: less than 60 pixels with Liberation Sans (CI's Arial), more with
+    // Inter or DejaVu Sans.
     const overflow = await list.evaluate((element) => element.scrollWidth - element.clientWidth);
     expect(overflow).toBeGreaterThan(40);
     expect(await scrollLeft()).toBe(0);
