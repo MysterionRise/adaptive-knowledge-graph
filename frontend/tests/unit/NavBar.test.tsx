@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import NavBar from '@/components/NavBar';
@@ -32,8 +33,14 @@ jest.mock('next/link', () => ({
 }));
 
 // The real picker requests the subjects from the API. Like the real one, its list handles
-// Escape itself.
-jest.mock('@/components/SubjectPicker', () => function MockSubjectPicker() {
+// Escape itself. The tests report a load failure through the callback it was given.
+var mockReportLoadFailed: ((failed: boolean) => void) | undefined;
+jest.mock('@/components/SubjectPicker', () => function MockSubjectPicker({
+  onLoadFailedChange,
+}: {
+  onLoadFailedChange?: (failed: boolean) => void;
+}) {
+  mockReportLoadFailed = onLoadFailedChange;
   return (
     <div data-testid="subject-picker">
       <button type="button">Subject: US History</button>
@@ -149,6 +156,24 @@ describe('NavBar', () => {
       render(<NavBar />);
 
       expect(label()).toBeNull();
+    });
+  });
+
+  describe('Subjects that failed to load', () => {
+    it('are named next to the menu button, outside the menu', () => {
+      render(<NavBar />);
+      expect(within(nav()).queryByRole('alert')).toBeNull();
+
+      act(() => mockReportLoadFailed?.(true));
+
+      const alert = within(nav()).getByRole('alert');
+      expect(alert).toHaveTextContent("Couldn't load subjects (Retry is in the menu)");
+      expect(menuPanel()?.contains(alert)).toBe(false);
+      expect(alert.nextElementSibling).toBe(menuButton());
+
+      // Loading again, or loaded
+      act(() => mockReportLoadFailed?.(false));
+      expect(within(nav()).queryByRole('alert')).toBeNull();
     });
   });
 
@@ -306,6 +331,39 @@ describe('NavBar', () => {
       expect(menuButton()).toHaveAttribute('aria-expanded', 'false');
       expect(menuButton()).toHaveFocus();
       popState();
+      expect(menuButton()).toHaveFocus();
+    });
+
+    it('returns focus to the button before the browser takes it from the hidden menu', () => {
+      // Like Chromium, which takes focus from a hidden element when it lays out the page: after
+      // the layout effects of the components before this one, and before any effects
+      function BlurHiddenFocus() {
+        useLayoutEffect(() => {
+          const active = document.activeElement;
+          if (active instanceof HTMLElement && active.closest('.hidden')) active.blur();
+        });
+        return null;
+      }
+      mockPathname = '/graph';
+      const { rerender } = render(
+        <>
+          <NavBar />
+          <BlurHiddenFocus />
+        </>
+      );
+      openMenu();
+      act(() => link('Compare').focus());
+
+      // Another page without Back or Forward, e.g. one that a page opens with router.push()
+      mockPathname = '/about';
+      rerender(
+        <>
+          <NavBar />
+          <BlurHiddenFocus />
+        </>
+      );
+
+      expect(menuButton()).toHaveAttribute('aria-expanded', 'false');
       expect(menuButton()).toHaveFocus();
     });
 
@@ -618,24 +676,86 @@ describe('NavBar', () => {
       expect(list().scrollLeft).toBe(40);
     });
 
-    it('scrolls back to a link before the visible part, on resize and on another page', () => {
+    it('scrolls back to a link before the visible part on another page', () => {
+      mockPathname = '/about';
+      boxes.set('list', { left: 250, right: 650 });
+      boxes.set('About', { left: 860, right: 920 });
+      const { rerender } = render(<NavBar />);
+      expect(list().scrollLeft).toBe(270);
+
+      mockPathname = '/graph';
+      boxes.set('Graph', { left: -20, right: 40 });
+      rerender(<NavBar />);
+      expect(list().scrollLeft).toBe(0);
+      // Only the current page's observer is left
+      expect(observed.size).toBe(1);
+    });
+
+    it('leaves the list alone when the link of another page is in view', () => {
+      mockPathname = '/about';
+      boxes.set('list', { left: 250, right: 650 });
+      boxes.set('About', { left: 860, right: 920 });
+      const { rerender } = render(<NavBar />);
+      expect(list().scrollLeft).toBe(270);
+
+      mockPathname = '/demo-status';
+      boxes.set('Demo Status', { left: 500, right: 590 });
+      rerender(<NavBar />);
+      boxes.set('list', { left: 250, right: 640 });
+      resize(list());
+
+      expect(list().scrollLeft).toBe(270);
+    });
+
+    it('keeps a scroll the user made until the next page', () => {
       mockPathname = '/graph';
       boxes.set('list', { left: 250, right: 650 });
       boxes.set('Graph', { left: 250, right: 310 });
       const { rerender } = render(<NavBar />);
       expect(list().scrollLeft).toBe(0);
-      list().scrollLeft = 300;
 
-      boxes.set('Graph', { left: -50, right: 10 });
+      // The user scrolls the list, and the link of the current page leaves the view
+      list().scrollLeft = 85;
+      boxes.set('Graph', { left: 165, right: 225 });
+      // Another subject name in the picker, then a narrower window
+      boxes.set('list', { left: 250, right: 640 });
       resize(list());
-      expect(list().scrollLeft).toBe(0);
+      expect(list().scrollLeft).toBe(85);
+      boxes.set('list', { left: 250, right: 620 });
+      resize(list());
+      expect(list().scrollLeft).toBe(85);
 
+      // The next page shows its link, and keeps it in view as the list gets narrower
       mockPathname = '/about';
       boxes.set('About', { left: 700, right: 760 });
       rerender(<NavBar />);
-      expect(list().scrollLeft).toBe(110);
-      // Only the current page's observer is left
-      expect(observed.size).toBe(1);
+      expect(list().scrollLeft).toBe(225);
+      boxes.set('About', { left: 560, right: 620 });
+      boxes.set('list', { left: 250, right: 600 });
+      resize(list());
+      expect(list().scrollLeft).toBe(245);
+    });
+
+    it('still reveals the link after a wider list lowered the scroll', () => {
+      mockPathname = '/about';
+      boxes.set('list', { left: 250, right: 650 });
+      boxes.set('About', { left: 860, right: 920 });
+      render(<NavBar />);
+      expect(list().scrollLeft).toBe(270);
+
+      // A wider window: the list can scroll 250 px at most, and the browser lowers the scroll
+      listWidths = { scrollWidth: 700, clientWidth: 450 };
+      list().scrollLeft = 250;
+      boxes.set('list', { left: 250, right: 700 });
+      boxes.set('About', { left: 610, right: 670 });
+      resize(list());
+      expect(list().scrollLeft).toBe(250);
+
+      // Narrower again
+      listWidths = { scrollWidth: 700, clientWidth: 400 };
+      boxes.set('list', { left: 250, right: 650 });
+      resize(list());
+      expect(list().scrollLeft).toBe(270);
     });
 
     it('leaves a list that fits alone', () => {

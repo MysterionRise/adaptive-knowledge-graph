@@ -259,16 +259,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the header and the question box stay in place.
 - The navigation works on phones and small tablets
   ([#359](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/359)).
-  On phones the links had no room (0 px wide up to about 440 px), and every
-  page scrolled sideways. Below 768 px a menu button now opens the links and
-  the subject picker. Escape and a click on a link in the menu close it and
-  return focus to the button. A click or focus outside the navigation, Back
-  and Forward close it too. When Back, Forward or a change of window width
-  hides the element that has focus, focus moves to the menu button or to the
-  links in the bar. From 420 px the bar also names the current page. From
-  768 px the bar looks as before, and the list scrolls to the current page's
-  link when it does not fit. The chat's question box can shrink too, so no
-  page scrolls sideways at 320 to 390 px.
+  On phones the links had no room (0 px wide up to about 440 px), and every page
+  scrolled sideways. Below 768 px a menu button now opens the links and the
+  subject picker. Escape and a click on a link in the menu close it and return
+  focus to the button. A click or focus outside the navigation, Back and Forward
+  close it too. With the subject list open in the menu, one click outside closes
+  both and reaches what it was on. When Back, Forward or a change of window
+  width hides the element that has focus, focus moves to the menu button or to
+  the links in the bar. An open subject list closes when the menu or a narrower
+  window hides it. From 420 px the bar also names the current page. When the
+  subjects fail to load, a warning next to the menu button says so (in words
+  from 640 px), and the menu offers Retry. From about 1000 px the bar looks as
+  before. Between 768 px and that width the list scrolls sideways: when a page
+  opens, it scrolls to show that page's link, and a scroll made by the user is
+  kept until the next page. The chat's question box can shrink too, so no page
+  scrolls sideways at 320 to 390 px.
 
 ## [0.3.0] - 2026-10-29
 

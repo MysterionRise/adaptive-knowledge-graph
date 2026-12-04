@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect } from './fixtures';
+import { test, expect, subjects } from './fixtures';
 
 const pages = [
   { link: 'Graph', url: '/graph', heading: 'Knowledge Graph Visualization' },
@@ -277,6 +277,79 @@ test.describe('Navigation menu on a 375 px phone', () => {
       nav.getByRole('button', { name: 'Menu', includeHidden: true })
     ).toHaveAttribute('aria-expanded', 'false');
   });
+
+  test('closes the menu and the subject list with one click outside', async ({ page }) => {
+    // A tall phone: the chat's question box is below the open list
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openPage(page, '/chat', 'AI Tutor Chat');
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    const menuButton = nav.getByRole('button', { name: 'Menu' });
+    await menuButton.click();
+    await nav.getByRole('button', { name: 'Subject: US History' }).click();
+    const listbox = page.getByRole('listbox', { name: 'Subjects' });
+    await expect(listbox).toBeVisible();
+
+    const input = page.getByPlaceholder('Ask a question...');
+    const box = await input.boundingBox();
+    const listBox = await listbox.boundingBox();
+    if (!box || !listBox) throw new Error('no question box or list');
+    expect(box.y).toBeGreaterThan(listBox.y + listBox.height);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+
+    await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('listbox', { includeHidden: true })).toHaveCount(0);
+    // The click reached the question box
+    await expect(input).toBeFocused();
+    await page.keyboard.type('Why?');
+    await expect(input).toHaveValue('Why?');
+  });
+
+  test('closes a subject list that a narrower window hides', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 700 });
+    await openPage(page, '/about', 'About');
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    const picker = nav.getByRole('button', { name: 'Subject: US History', includeHidden: true });
+    await picker.click();
+    await expect(page.getByRole('listbox', { name: 'Subjects' })).toBeVisible();
+
+    await page.setViewportSize({ width: 375, height: 667 });
+    const menuButton = nav.getByRole('button', { name: 'Menu' });
+    await expect(menuButton).toBeFocused();
+    await expect(picker).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('listbox', { includeHidden: true })).toHaveCount(0);
+
+    // The menu opens with the list closed, and the first tap on a link follows it
+    await menuButton.click();
+    await expect(picker).toBeVisible();
+    await expect(page.getByRole('listbox', { includeHidden: true })).toHaveCount(0);
+    await nav.getByRole('link', { name: 'Graph', exact: true }).click();
+    await expect(page).toHaveURL('/graph');
+  });
+
+  test('names a subjects failure without opening the menu', async ({ page, api }) => {
+    api.on('GET /subjects', { status: 500, json: { detail: 'Internal Server Error' } });
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    const menuButton = nav.getByRole('button', { name: 'Menu' });
+    const alert = nav.getByRole('alert');
+
+    for (const width of [320, 375]) {
+      await page.setViewportSize({ width, height: 667 });
+      await page.goto('/about');
+      await expect(page.getByRole('heading', { level: 1, name: 'About', exact: true })).toBeVisible();
+      await expect(alert).toHaveText("Couldn't load subjects (Retry is in the menu)");
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+      await expect(menuButton).toBeInViewport({ ratio: 1 });
+      await expectNoSidewaysScroll(page);
+    }
+
+    // The menu has the picker's Retry
+    api.on('GET /subjects', { json: subjects });
+    await menuButton.click();
+    await nav.getByRole('button', { name: 'Retry' }).click();
+    await expect(nav.getByRole('button', { name: 'Subject: US History' })).toBeVisible();
+    await expect(nav.getByRole('alert', { includeHidden: true })).toHaveCount(0);
+  });
 });
 
 for (const viewport of [
@@ -360,6 +433,49 @@ for (const viewport of [
     });
   });
 }
+
+test.describe('Navigation bar at 900x600', () => {
+  test.use({ viewport: { width: 900, height: 600 } });
+
+  test('keeps a scroll of the list until the next page', async ({ page }) => {
+    await openPage(page, '/graph', 'Knowledge Graph Visualization');
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    const list = nav.getByRole('list');
+    const scrollLeft = () => list.evaluate((element) => element.scrollLeft);
+    // After a resize, the list's observers have run by the second frame
+    const nextFrames = () =>
+      page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      );
+    // The links do not fit, and the current page's link is the first
+    const overflow = await list.evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect(overflow).toBeGreaterThan(60);
+    expect(await scrollLeft()).toBe(0);
+
+    await list.hover();
+    await page.mouse.wheel(60, 0);
+    await expect.poll(scrollLeft).toBe(60);
+
+    // Another subject changes the width of the picker, and so of the list
+    await nav.getByRole('button', { name: 'Subject: US History' }).click();
+    await page.getByRole('option', { name: /Economics/ }).click();
+    await expect(nav.getByRole('button', { name: 'Subject: Economics' })).toBeVisible();
+    await nextFrames();
+    expect(await scrollLeft()).toBe(60);
+    // A narrower window
+    await page.setViewportSize({ width: 880, height: 600 });
+    await nextFrames();
+    expect(await scrollLeft()).toBe(60);
+
+    // The next page shows its link
+    await nav.getByRole('link', { name: 'About', exact: true }).click();
+    await expect(page).toHaveURL('/about');
+    await expect(nav.getByRole('link', { name: 'About', exact: true })).toBeInViewport({ ratio: 1 });
+    await page.goBack();
+    await expect(page).toHaveURL('/graph');
+    await expect(nav.getByRole('link', { name: 'Graph', exact: true })).toBeInViewport({ ratio: 1 });
+  });
+});
 
 // A 1280x800 window, and one a little narrower inside (a window border or a side panel)
 for (const viewport of [

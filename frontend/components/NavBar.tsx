@@ -3,7 +3,7 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Menu, Network, X } from 'lucide-react';
+import { AlertCircle, Menu, Network, X } from 'lucide-react';
 import SubjectPicker from './SubjectPicker';
 
 const NAV_LINKS = [
@@ -32,6 +32,8 @@ export default function NavBar() {
   // Path the menu was opened on: the menu is closed on any other page.
   const [openFor, setOpenFor] = useState<string | null>(null);
   const isOpen = openFor === pathname;
+  // The picker sits in the closed menu below md, so the bar names its load failure too
+  const [subjectsFailed, setSubjectsFailed] = useState(false);
 
   const menuId = useId();
   const navRef = useRef<HTMLElement>(null);
@@ -152,26 +154,41 @@ export default function NavBar() {
     };
   }, [isOpen]);
 
-  // From md up the list scrolls when it does not fit: keep the current page's link in view, also
-  // when the list gets narrower (a smaller window, or the subject picker once it has loaded).
+  // From md up the list scrolls when it does not fit. When a page opens, the list scrolls just
+  // enough to show the current page's link, and again when the list gets narrower before the
+  // user scrolls it (the subject picker loads after the page). A scroll the user makes is kept
+  // until the next page.
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
+    // Where the list was when the link was last revealed
+    let revealedAt = list.scrollLeft;
     const revealActiveLink = () => {
       const link = list.querySelector<HTMLElement>('[aria-current="page"]');
-      if (!link || list.scrollWidth <= list.clientWidth) return;
-      const listBox = list.getBoundingClientRect();
-      const linkBox = link.getBoundingClientRect();
-      if (linkBox.left < listBox.left) {
-        list.scrollLeft -= listBox.left - linkBox.left;
-      } else if (linkBox.right > listBox.right) {
-        list.scrollLeft += linkBox.right - listBox.right;
+      if (link && list.scrollWidth > list.clientWidth) {
+        const listBox = list.getBoundingClientRect();
+        const linkBox = link.getBoundingClientRect();
+        if (linkBox.left < listBox.left) {
+          list.scrollLeft -= listBox.left - linkBox.left;
+        } else if (linkBox.right > listBox.right) {
+          list.scrollLeft += linkBox.right - listBox.right;
+        }
       }
+      revealedAt = list.scrollLeft;
     };
 
     revealActiveLink();
     if (typeof ResizeObserver !== 'function') return;
-    const observer = new ResizeObserver(revealActiveLink);
+    const observer = new ResizeObserver(() => {
+      // A wider list can scroll less far, and the browser lowers scrollLeft to match
+      const maxScroll = Math.max(0, list.scrollWidth - list.clientWidth);
+      if (Math.abs(list.scrollLeft - Math.min(revealedAt, maxScroll)) > 1) {
+        // The user scrolled the list, or focus moved to a link out of view
+        observer.disconnect();
+        return;
+      }
+      revealActiveLink();
+    });
     observer.observe(list);
     return () => observer.disconnect();
   }, [pathname]);
@@ -196,6 +213,17 @@ export default function NavBar() {
             <p className="hidden min-w-0 truncate text-sm font-medium text-white min-[420px]:block">
               <span className="sr-only">Current page: </span>
               {activeLink.label}
+            </p>
+          )}
+          {subjectsFailed && (
+            <p
+              role="alert"
+              className="flex flex-shrink-0 items-center gap-1.5 text-sm font-medium text-red-300"
+            >
+              <AlertCircle className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+              {/* From sm (640 px) there is room for the text */}
+              <span className="sr-only sm:not-sr-only">Couldn&apos;t load subjects</span>
+              <span className="sr-only"> (Retry is in the menu)</span>
             </p>
           )}
           <button
@@ -247,9 +275,13 @@ export default function NavBar() {
               );
             })}
           </ul>
+          {/* Below md a click outside the menu closes the menu and the subject list, and reaches
+              what was clicked: the picker's backdrop, which takes that click, is left out */}
           <SubjectPicker
             className="ml-auto mt-3 shrink-0 md:mt-0"
             listboxClassName="left-0 md:left-auto md:right-0"
+            backdropClassName="hidden md:block"
+            onLoadFailedChange={setSubjectsFailed}
           />
         </div>
       </div>
