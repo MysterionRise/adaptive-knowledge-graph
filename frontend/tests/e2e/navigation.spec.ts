@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, subjects } from './fixtures';
+import { test, expect, expectNoSidewaysScroll, subjects } from './fixtures';
 
 const pages = [
   { link: 'Graph', url: '/graph', heading: 'Knowledge Graph Visualization' },
@@ -62,15 +62,6 @@ test.describe('Navigation', () => {
     await expect(page.getByText(/server-sent events for streamed answers/)).toBeVisible();
   });
 });
-
-// The whole page fits the window: nothing scrolls sideways (WCAG 1.4.10 Reflow).
-async function expectNoSidewaysScroll(page: Page) {
-  const { scrollWidth, clientWidth } = await page.evaluate(() => ({
-    scrollWidth: document.documentElement.scrollWidth,
-    clientWidth: document.documentElement.clientWidth,
-  }));
-  expect(scrollWidth, 'page width').toBe(clientWidth);
-}
 
 /** Open `url` and wait until its heading and the subject picker are on the page. */
 async function openPage(page: Page, url: string, heading: string) {

@@ -1,4 +1,4 @@
-import { test, expect, tutorAnswer, tutorStream } from './fixtures';
+import { test, expect, expectNoSidewaysScroll, tutorAnswer, tutorStream } from './fixtures';
 import type { Page } from '@playwright/test';
 
 const answerText = tutorAnswer.tokens.join('').trim();
@@ -577,3 +577,71 @@ test.describe('Chat conversation across navigation and reloads', () => {
     await expect(log.getByText(firstQuestion, { exact: true })).toHaveCount(0);
   });
 });
+
+// #355 with the phone navigation (#359): New conversation stays reachable in the chat's header
+// below the Menu button breakpoint and at 768 px, and nothing scrolls sideways
+for (const viewport of [
+  { width: 320, height: 568 },
+  { width: 375, height: 667 },
+  { width: 390, height: 844 },
+  { width: 768, height: 1024 },
+]) {
+  test.describe(`Chat conversation at ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport });
+
+    test('keeps New conversation reachable without sideways scrolling', async ({ page, api }) => {
+      api.on('POST /ask/stream', { body: tutorStream(longAnswer), contentType: 'text/event-stream' });
+      const log = page.getByRole('log', { name: 'Conversation' });
+      const menuButton = page.getByRole('navigation', { name: 'Main' }).getByRole('button', {
+        name: 'Menu',
+      });
+      const newConversation = page.getByRole('button', { name: 'New conversation' });
+
+      await page.goto('/chat');
+      await expectNoSidewaysScroll(page);
+      await questionInput(page).fill('What caused the American Revolution?');
+      await page.getByRole('button', { name: 'Send' }).click();
+      await expect(log.getByText(/^Paragraph 14:/)).toBeVisible();
+      await expect(log).toHaveAttribute('aria-busy', 'false');
+
+      // Also once the conversation is restored by a reload
+      for (const step of ['answered', 'reloaded']) {
+        if (step === 'reloaded') {
+          await page.reload();
+          await expect(log.getByText(/^Paragraph 14:/)).toBeAttached();
+        }
+        await expect(newConversation, step).toBeInViewport({ ratio: 1 });
+        await expect(page.getByRole('checkbox', { name: 'KG Expansion' }), step).toBeAttached();
+        await expect(questionInput(page), step).toBeInViewport({ ratio: 1 });
+        await expect(page.getByRole('button', { name: 'Send' }), step).toBeInViewport({ ratio: 1 });
+        if (viewport.width < 768) {
+          await expect(menuButton, step).toBeInViewport({ ratio: 1 });
+        } else {
+          await expect(menuButton, step).toBeHidden();
+        }
+        await expectNoSidewaysScroll(page);
+      }
+
+      // With the menu open
+      if (viewport.width < 768) {
+        await menuButton.click();
+        await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
+        await expectNoSidewaysScroll(page);
+        await page.keyboard.press('Escape');
+        await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+      }
+
+      await newConversation.click();
+      const dialog = page.getByRole('dialog', { name: 'Start a new conversation?' });
+      const clear = dialog.getByRole('button', { name: 'Clear conversation' });
+      await expect(clear).toBeInViewport({ ratio: 1 });
+      await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
+      await expectNoSidewaysScroll(page);
+      await clear.click();
+
+      await expect(page.getByRole('heading', { name: 'Welcome to the AI Tutor!' })).toBeVisible();
+      await expect(newConversation).toHaveCount(0);
+      await expectNoSidewaysScroll(page);
+    });
+  });
+}
