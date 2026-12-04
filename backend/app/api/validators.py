@@ -4,6 +4,7 @@ Request validation helpers shared by the API routes.
 - Constrained string and identifier types (defined in ``backend.app.ui_payloads.constraints``)
 - Subject lookups that answer 404 for unknown subjects
 - A markup guard for free text that is echoed back to clients
+- A guard for free text that must contain a letter or a digit
 - Lucene escaping for user input sent to Neo4j fulltext indexes
 - OpenAPI declarations for the error responses routes can return
 """
@@ -45,6 +46,7 @@ __all__ = [
     "SubjectParam",
     "TopicStr",
     "contains_markup",
+    "ensure_letters_or_digits",
     "ensure_no_markup",
     "ensure_subject_exists",
     "error_responses",
@@ -135,6 +137,27 @@ def ensure_no_markup(value: str, *, field: str, location: str = "body") -> None:
                     "type": "value_error",
                     "loc": (location, field),
                     "msg": f"Value error, {field} must not contain HTML or script markup",
+                    "input": None,
+                }
+            ]
+        )
+
+
+def ensure_letters_or_digits(value: str, *, field: str, location: str = "body") -> None:
+    """
+    Reject free text without a single letter or digit.
+
+    Zero-width characters (U+200B, U+2060, U+FEFF, ...) are not whitespace, so stripping
+    does not empty a value made of them; punctuation-only values carry no words either.
+    Raises a standard 422 validation error without echoing the value (``input`` is ``None``).
+    """
+    if not any(char.isalnum() for char in value):
+        raise RequestValidationError(
+            [
+                {
+                    "type": "value_error",
+                    "loc": (location, field),
+                    "msg": f"Value error, {field} must contain a letter or a digit",
                     "input": None,
                 }
             ]

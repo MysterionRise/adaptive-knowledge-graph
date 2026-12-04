@@ -211,8 +211,9 @@ export interface SubjectTheme {
 // =============================================================================
 
 /**
- * A prerequisite of the target concept. `depth` is the number of PREREQ steps between the
- * prerequisite and the target (1 = direct prerequisite).
+ * A prerequisite of the target concept, listed once. `depth` is the longest number of PREREQ
+ * steps between the prerequisite and the target, within the requested depth (1 = direct
+ * prerequisite only).
  */
 export interface LearningPathConcept {
   id: string;

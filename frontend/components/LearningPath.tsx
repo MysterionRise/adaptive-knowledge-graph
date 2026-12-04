@@ -28,6 +28,8 @@ import {
 const MAX_PATH_DEPTH = 5;
 
 interface LearningPathStep {
+  /** Unique within the path. */
+  key: string;
   name: string;
   /** PREREQ steps before the target (0 = the target itself). */
   depth: number;
@@ -40,15 +42,30 @@ interface LearningPathProps {
   className?: string;
 }
 
-/** Prerequisites in learning order (furthest from the target first), then the target. */
+/**
+ * Prerequisites furthest from the target first, then the target. Each concept appears once,
+ * at its longest distance, even if the response repeats it.
+ */
 function buildSteps(path: LearningPathResponse, conceptName: string): LearningPathStep[] {
   const target = path.target_concept || conceptName;
+  const seen = new Set<string>();
   const prerequisites = path.prerequisites
     .filter((prereq) => prereq.name.toLowerCase() !== target.toLowerCase())
     .sort((a, b) => b.depth - a.depth || b.importance - a.importance)
-    .map((prereq) => ({ name: prereq.name, depth: prereq.depth, isTarget: false }));
+    .map((prereq) => ({
+      key: prereq.id ? `id:${prereq.id}` : `name:${prereq.name}`,
+      name: prereq.name,
+      depth: prereq.depth,
+      isTarget: false,
+    }))
+    // After the sort, the first step of a concept is the one at its longest distance
+    .filter((step) => {
+      if (seen.has(step.key)) return false;
+      seen.add(step.key);
+      return true;
+    });
   return prerequisites.length > 0
-    ? [...prerequisites, { name: target, depth: 0, isTarget: true }]
+    ? [...prerequisites, { key: 'target', name: target, depth: 0, isTarget: true }]
     : [];
 }
 
@@ -157,7 +174,7 @@ export default function LearningPath({
             const isTarget = step.isTarget;
 
             return (
-              <li key={step.name} className="relative pl-16 pb-6 last:pb-0">
+              <li key={step.key} className="relative pl-16 pb-6 last:pb-0">
                 {/* Node indicator */}
                 <div
                   className={`absolute left-4 w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all ${
