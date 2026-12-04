@@ -111,7 +111,8 @@ playbook.
 
 ## Now: v0.4.1, QA follow-ups (December 2026)
 
-Fixes from the QA pass of 16 November 2026, in the
+Fixes from the QA pass of 16 November 2026, and
+[#255](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/255), in the
 [v0.4.1 milestone](https://github.com/MysterionRise/adaptive-knowledge-graph/milestone/6).
 A fix that merges before the v0.4.0 tag ships in v0.4.0. Already in v0.4.0:
 [#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351),
@@ -279,7 +280,7 @@ Waves W8 and W9, tracked in
   and the decisions-and-limitations case study
   ([#235](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/235)).
 
-## Learner track (alongside v0.5.0 to v0.7.0)
+## Learner track (v0.4.0 to v0.7.0)
 
 [docs/adaptivity/README.md](docs/adaptivity/README.md) sets out what the
 project may call adaptive and which activities the evidence favours. The track

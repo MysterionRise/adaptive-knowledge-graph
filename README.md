@@ -369,9 +369,9 @@ synthesis, ambiguous and conflicting-source questions, unsupported claims and
 prompt-injection attempts.
 
 Since version 3 of the set, 53 of the 57 cases are drawn into a rehearsal
-split (24 cases, for development: `make eval-rehearsal`) and a final split
-(29 cases, run only at a release gate). The other 4 are pending until the
-next version. The [evaluation protocol](docs/evals/protocol.md) fixes the
+split (24 cases, for development) and a final split (29 cases, run only at a
+release gate). The other 4 are pending until the next version;
+`make eval-rehearsal` asks them with the rehearsal split. The [evaluation protocol](docs/evals/protocol.md) fixes the
 split, the primary endpoint and the bar before a final run. `make demo-eval`
 asks all 57 cases, the final split included, and overwrites
 `docs/evals/latest.*`; while developing, use `make eval-rehearsal`.
