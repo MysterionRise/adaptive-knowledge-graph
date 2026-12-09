@@ -144,8 +144,9 @@ From 0.3.0, with data seeded by that release:
   and the parameters are no longer stored with each concept
   ([#399](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/399)).
   Stored profiles load as they are and keep their levels. The next answer on
-  a concept updates it with the new parameters and drops that concept's
-  stored `bkt_p_transit`, `bkt_p_slip` and `bkt_p_guess`. A concept counts
+  a concept updates it with the new parameters, and the next write of the
+  profile, an answer or a reset, drops the stored `bkt_p_transit`,
+  `bkt_p_slip` and `bkt_p_guess` of all its concepts. A concept counts
   as mastered only under the rule `mastered-v1`: at least 5 answers, at
   least 80% of them correct, and a level of at least 0.7. A stored level of
   0.7 or more with less evidence now shows as "In Progress"
@@ -175,17 +176,19 @@ From 0.3.0, with data seeded by that release:
   0.3.0 accepted any ids and any number of options, so this matters most
   with a hosted model.
 - **Remote mode.** With `LLM_MODE=remote`, `/health/ready` and Demo Status
-  no longer only check that a key and a model are set: they send the
-  provider a small chat completion (16 tokens at most), and keep the result
-  for five minutes, or one minute after a failure
+  send the provider a small chat completion (16 tokens at most), and keep
+  the result for five minutes, or one minute after a failure
   ([#353](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/353)).
-  When the provider rejects the key or the model (HTTP 400, 401, 402, 403 or
-  404), or no key or model is set, `/health/ready` answers 503, so a probe
-  takes the API out of service until the setting is fixed. The
-  `your_api_key_here` placeholder of 0.3.0's `.env.example` counts as no
-  key. Local and hybrid mode send no check. In remote and hybrid mode,
-  `/graph/query` without a key or a model answers 503 with the missing
-  setting; with `preview_only` it answered 200 without a query.
+  In remote mode, 0.3.0's `/health/ready` skipped the LLM, and its Demo
+  Status checked only that a key and a model were set. When the provider
+  rejects the key or the model (HTTP 400, 401, 402, 403 or 404), or no key
+  or model is set, `/health/ready` answers 503, so a probe takes the API out
+  of service until the setting is fixed. The `your_api_key_here`
+  placeholder of 0.3.0's `.env.example` counts as no key. Local and hybrid
+  mode send no check. In remote and hybrid mode, `/graph/query` without a
+  key or a model, or with a key or a model the provider rejects, answers 503
+  with the setting to fix, with `preview_only` too; with `preview_only`,
+  0.3.0 answered 200 without a query.
 - **torch.**
   torch stays on 2.10 (`>=2.10.0,<2.11` in `pyproject.toml`), and the GPU
   image stays on CUDA 12.8. The two torch advisories allowlisted in
