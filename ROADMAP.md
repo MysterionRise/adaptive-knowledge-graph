@@ -74,7 +74,7 @@ Wave W2, tracked in
   the Cypher QA smoke test
   ([#72](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/72)).
   The two torch allowlist entries are resolved before 31 December 2026; the
-  four frontend entries (two advisories each for `glob` and `minimatch`)
+  five frontend entries (three advisories for `glob`, two for `minimatch`)
   expire on 31 January 2027.
 
 ## Next: v0.5.0, meaning and lineage (December 2026)
