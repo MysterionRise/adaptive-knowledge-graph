@@ -61,7 +61,10 @@ Talking points per slide:
 - **Slide 2:** how: regular RAG (5 steps) compared with KG-aware RAG, which
   adds concept extraction, graph traversal and cross-encoder reranking.
 - **Slide 3:** architecture, all local: Next.js, FastAPI, Neo4j, OpenSearch
-  and Ollama, with two seeded subjects.
+  and Ollama, with two seeded subjects. With a hosted model (`LLM_MODE=remote`
+  or `hybrid`), do not present it as all local: name the model and the
+  provider that `/demo-status` shows, and say that the questions and the
+  retrieved excerpts go to that provider.
 
 ### Step 1: Ask a question (3 min)
 
@@ -241,7 +244,7 @@ curl http://localhost:8000/api/v1/graph/stats
 
 | Issue | Fallback |
 | --- | --- |
-| Ollama not responding | Restart Ollama and warm it up again. Only if the audience has approved remote calls: set `PRIVACY_LOCAL_ONLY=false`, `LLM_MODE=remote` and `OPENROUTER_API_KEY` in `.env`, then restart the API |
+| Ollama not responding | Restart Ollama and warm it up again. Only if the audience has approved remote calls: set `PRIVACY_LOCAL_ONLY=false`, `LLM_MODE=remote` and `OPENROUTER_API_KEY` in `.env`, then restart the API. From then on, do not present slide 3 as all local: name the model and the provider that `/demo-status` shows |
 | Reranker model download slow | Set `RERANKER_ENABLED=false` and demo without it |
 | Frontend not starting | Demo entirely through the Swagger UI at `localhost:8000/docs` |
 | Neo4j down | KG expansion is skipped automatically; hybrid search still works |

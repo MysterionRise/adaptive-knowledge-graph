@@ -1,6 +1,8 @@
 # Trust and Privacy Notes for the Demo
 
-This page supports a local demo. It is not a legal compliance certification.
+This page supports the demo with the local model (the default) and, under
+[Hosted model](#hosted-model), with a hosted one. It is not a legal compliance
+certification.
 The full data-handling description is in
 [docs/COMPLIANCE.md](../COMPLIANCE.md), and the threat model is in
 [SECURITY.md](../../SECURITY.md).
@@ -18,9 +20,12 @@ The full data-handling description is in
   The frontend's API key is public, so anyone who can load the frontend can
   read or change any learner profile. Never use names, emails or student
   numbers as learner IDs.
-- Remote LLM providers are not part of the demo.
+- Remote LLM providers are not part of the default demo. A hosted model
+  answers only when you configure one; see [Hosted model](#hosted-model).
 
 ## Data flow
+
+With the local model (`LLM_MODE=local`, the default):
 
 ```text
 Browser
@@ -30,6 +35,35 @@ Browser
       -> Ollama for local answer and quiz generation
       -> SQLite for synthetic learner mastery
 ```
+
+## Hosted model
+
+With `LLM_MODE=remote` (which needs `PRIVACY_LOCAL_ONLY=false`), a hosted
+provider at `OPENROUTER_BASE_URL` writes the answers and quizzes instead of
+Ollama. `LLM_MODE=hybrid` asks Ollama first and the provider when Ollama
+fails, and sends graph queries (`/graph/query`) to the provider directly.
+
+```text
+Browser
+  -> FastAPI
+      -> Neo4j for the concept graph and prerequisite traversal
+      -> OpenSearch for lexical and vector retrieval
+      -> the hosted provider for answer and quiz generation
+      -> SQLite for synthetic learner mastery
+```
+
+- The provider receives the prompts: each question or quiz topic with the
+  retrieved textbook excerpts, the concept names of the recommendations and,
+  for graph queries, the question, the graph schema and the query results. A
+  quiz prompt carries the requested difficulty band; the learner profiles
+  stay in SQLite.
+- `/demo-status` names the model and the provider's host, and so does the
+  About page outside `APP_ENV=production`. Name both to the audience.
+- The provider's own terms, logging and retention apply. Use a hosted model
+  only with the audience's approval; real student data needs the contractual
+  review below first.
+- Do not call the demo local or privacy-preserving while a hosted model
+  answers.
 
 ## Education privacy caveats
 
@@ -60,7 +94,9 @@ formally audited.
 
 ## Claims that are accurate
 
-- Local demo.
+- Local demo, with the local model (`LLM_MODE=local`, the default).
+- With a hosted model: a demo whose answers come from the model and provider
+  that `/demo-status` names.
 - OpenStax-based prototype.
 - Synthetic learner data.
 - Local-first architecture: designed so learner data stays on the machine.
@@ -74,3 +110,4 @@ formally audited.
 - Certification-grade assessment.
 - Psychometrically validated difficulty.
 - Hallucination-free answers.
+- A local or privacy-preserving demo while a hosted model answers.

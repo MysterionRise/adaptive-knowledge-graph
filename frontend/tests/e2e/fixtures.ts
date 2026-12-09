@@ -235,6 +235,14 @@ export const demoStatus = {
   next_actions: [],
 };
 
+/** `GET /demo/deployment` outside production: the local model answers (the default). */
+export const deployment = {
+  llm_mode: 'local',
+  hosted_llm: false,
+  model: 'llama3.1:8b-instruct-q4_K_M',
+  app_version: '0.4.0',
+};
+
 const subjectFromQuery = (request: Request) =>
   new URL(request.url()).searchParams.get('subject') ?? 'us_history';
 
@@ -314,6 +322,7 @@ const defaultHandlers: Record<string, StubHandler> = {
     },
   }),
   'GET /demo/status': () => ({ json: demoStatus }),
+  'GET /demo/deployment': () => ({ json: deployment }),
 };
 
 // ---------------------------------------------------------------------------

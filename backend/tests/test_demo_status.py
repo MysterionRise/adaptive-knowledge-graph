@@ -8,9 +8,12 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from backend.app.api.routes import demo
-from backend.app.core.settings import settings
+from backend.app.core.rate_limit import limiter
+from backend.app.core.settings import Settings, settings
+from backend.app.main import create_app
 from backend.tests.eval_report_builders import build_report, case_result, write_report
 
 
@@ -96,6 +99,201 @@ class TestDemoStatusEndpoint:
             "Set OPENROUTER_API_KEY and OPENROUTER_MODEL for the hosted model, "
             "then restart the API."
         ]
+
+
+# A hosted-model configuration with values that must never reach a public response
+HOSTED_MODEL = "vendor/hosted-model-x"
+HOSTED_KEY = "sk-hosted-secret-value"
+HOSTED_BASE_URL = "https://user:url-secret@llm.example.test:8443/private/v1"
+HOSTED_HOST = "llm.example.test"
+OLLAMA_HOST = "http://10.20.30.40:11434"
+PRODUCTION_API_KEY = "production-api-key-0123456789"
+
+
+def _hosted(monkeypatch, mode: str = "remote") -> None:
+    monkeypatch.setattr(settings, "llm_mode", mode)
+    monkeypatch.setattr(settings, "openrouter_model", HOSTED_MODEL)
+    monkeypatch.setattr(settings, "openrouter_api_key", HOSTED_KEY)
+    monkeypatch.setattr(settings, "openrouter_base_url", HOSTED_BASE_URL)
+    monkeypatch.setattr(settings, "llm_ollama_host", OLLAMA_HOST)
+
+
+def _assert_no_configuration_leaks(text: str) -> None:
+    for secret in (HOSTED_KEY, "url-secret", "user:", "8443", "/private", "10.20.30.40"):
+        assert secret not in text
+
+
+@pytest.mark.unit
+class TestDemoPositioning:
+    """The Demo Status headline says "local" only when the local model answers (#362)."""
+
+    def test_local_mode_keeps_the_local_headline(self, monkeypatch):
+        monkeypatch.setattr(settings, "llm_mode", "local")
+
+        assert demo._positioning() == (
+            "Controlled local OpenStax client demo; not production certification infrastructure."
+        )
+
+    def test_remote_mode_names_the_hosted_llm_and_makes_no_local_claim(self, monkeypatch):
+        _hosted(monkeypatch)
+        monkeypatch.setattr(settings, "app_env", "development")
+
+        positioning = demo._positioning()
+
+        assert positioning == (
+            "Controlled OpenStax client demo using a hosted LLM (llm.example.test); "
+            "not production certification infrastructure."
+        )
+        assert "local" not in positioning.lower()
+        _assert_no_configuration_leaks(positioning)
+
+    def test_hybrid_mode_names_the_hosted_fallback(self, monkeypatch):
+        _hosted(monkeypatch, mode="hybrid")
+        monkeypatch.setattr(settings, "app_env", "development")
+
+        assert demo._positioning() == (
+            "Controlled OpenStax client demo using a local LLM with a hosted fallback "
+            "(llm.example.test); not production certification infrastructure."
+        )
+
+    @pytest.mark.parametrize("mode", ["remote", "hybrid"])
+    def test_production_does_not_name_the_provider(self, monkeypatch, mode):
+        _hosted(monkeypatch, mode=mode)
+        monkeypatch.setattr(settings, "app_env", "production")
+
+        positioning = demo._positioning()
+
+        assert "hosted" in positioning
+        assert HOSTED_HOST not in positioning
+
+    def test_remote_mode_headline_on_the_endpoint(self, client, monkeypatch):
+        async def ok_service():
+            return demo.DemoServiceStatus(status="ok")
+
+        _hosted(monkeypatch)
+        monkeypatch.setattr(demo, "_check_neo4j", ok_service)
+        monkeypatch.setattr(demo, "_check_opensearch", ok_service)
+        monkeypatch.setattr(demo, "_check_llm", ok_service)
+        monkeypatch.setattr(demo, "_subject_statuses", lambda: [])
+        monkeypatch.setattr(demo, "_latest_eval_status", lambda: demo.DemoEvalStatus(status="ok"))
+
+        positioning = client.get("/api/v1/demo/status").json()["positioning"]
+
+        assert "hosted LLM" in positioning
+        assert "local" not in positioning.lower()
+
+
+@pytest.mark.unit
+class TestDeploymentEndpoint:
+    """GET /api/v1/demo/deployment: which model answers, for the About page (#362)."""
+
+    def test_local_mode(self, client, monkeypatch):
+        monkeypatch.setattr(settings, "llm_mode", "local")
+        monkeypatch.setattr(settings, "llm_ollama_host", OLLAMA_HOST)
+        monkeypatch.setattr(settings, "openrouter_base_url", HOSTED_BASE_URL)
+
+        response = client.get("/api/v1/demo/deployment")
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "llm_mode": "local",
+            "hosted_llm": False,
+            "model": settings.llm_local_model,
+            "app_version": settings.app_version,
+        }
+        # An unused hosted provider is not named
+        assert HOSTED_HOST not in response.text
+        _assert_no_configuration_leaks(response.text)
+
+    def test_remote_mode_names_the_model_provider_and_version(self, client, monkeypatch):
+        _hosted(monkeypatch)
+
+        response = client.get("/api/v1/demo/deployment")
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "llm_mode": "remote",
+            "hosted_llm": True,
+            "model": HOSTED_MODEL,
+            "provider_host": HOSTED_HOST,
+            "app_version": settings.app_version,
+        }
+        _assert_no_configuration_leaks(response.text)
+
+    def test_hybrid_mode_names_the_local_model_and_the_fallback_provider(self, client, monkeypatch):
+        _hosted(monkeypatch, mode="hybrid")
+
+        assert client.get("/api/v1/demo/deployment").json() == {
+            "llm_mode": "hybrid",
+            "hosted_llm": True,
+            "model": settings.llm_local_model,
+            "provider_host": HOSTED_HOST,
+            "app_version": settings.app_version,
+        }
+
+    def test_a_base_url_without_a_host_names_no_provider(self, client, monkeypatch):
+        _hosted(monkeypatch)
+        monkeypatch.setattr(settings, "openrouter_base_url", "not a url")
+
+        payload = client.get("/api/v1/demo/deployment").json()
+
+        assert payload["hosted_llm"] is True
+        assert "provider_host" not in payload
+
+    @pytest.mark.parametrize(
+        ("mode", "hosted"), [("local", False), ("remote", True), ("hybrid", True)]
+    )
+    def test_production_returns_only_local_or_hosted(self, mode, hosted):
+        """Public in production, without a key, and without the model, provider or version."""
+        production = Settings(
+            _env_file=None,
+            app_env="production",
+            api_key=PRODUCTION_API_KEY,
+            privacy_local_only=mode == "local",
+            llm_mode=mode,
+            openrouter_model=HOSTED_MODEL,
+            openrouter_api_key=HOSTED_KEY,
+            openrouter_base_url=HOSTED_BASE_URL,
+        )
+
+        response = TestClient(create_app(production)).get("/api/v1/demo/deployment")
+
+        assert response.status_code == 200
+        assert response.json() == {"llm_mode": mode, "hosted_llm": hosted}
+        for detail in (HOSTED_MODEL, HOSTED_HOST, production.llm_local_model):
+            assert detail not in response.text
+        _assert_no_configuration_leaks(response.text)
+
+    def test_contacts_no_service(self, client, monkeypatch):
+        _hosted(monkeypatch)
+
+        with (
+            patch.object(httpx.AsyncClient, "get", AsyncMock()) as get,
+            patch.object(httpx.AsyncClient, "post", AsyncMock()) as post,
+            patch("backend.app.kg.neo4j_adapter.get_neo4j_adapter") as neo4j,
+        ):
+            response = client.get("/api/v1/demo/deployment")
+
+        assert response.status_code == 200
+        get.assert_not_called()
+        post.assert_not_called()
+        neo4j.assert_not_called()
+
+    def test_default_rate_limit_applies(self):
+        limiter.enabled = True
+        limited = TestClient(create_app(Settings(_env_file=None, rate_limit_default="2/minute")))
+
+        codes = [limited.get("/api/v1/demo/deployment").status_code for _ in range(3)]
+
+        assert codes == [200, 200, 429]
+
+    def test_openapi_lists_the_public_route(self):
+        operation = create_app().openapi()["paths"]["/api/v1/demo/deployment"]["get"]
+
+        assert operation["tags"] == ["Demo Readiness"]
+        assert "401" not in operation["responses"]
+        schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+        assert schema == {"$ref": "#/components/schemas/DeploymentResponse"}
 
 
 def _ollama_tags(*names: str) -> httpx.Response:

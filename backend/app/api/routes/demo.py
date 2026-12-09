@@ -1,10 +1,12 @@
 """
 Client-demo readiness endpoints.
 
-These endpoints expose a bounded, read-only summary of local demo health without
+These endpoints expose a bounded, read-only summary of demo health without
 leaking secrets, file paths, or raw driver errors: failures are reported with fixed
-messages, and the underlying error is only logged. /demo/provenance, which names the exact
-build, models and settings, requires the API key when one is configured.
+messages, and the underlying error is only logged. /demo/deployment says which kind of
+language model answers (with APP_ENV=production only whether it is local or hosted).
+/demo/provenance, which names the exact build, models and settings, requires the API key
+when one is configured.
 """
 
 import asyncio
@@ -15,15 +17,15 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from loguru import logger
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.api.validators import error_responses
-from backend.app.core.auth import verify_api_key
+from backend.app.core.auth import get_request_settings, verify_api_key
 from backend.app.core.eval_report import as_dict, is_set, provenance_errors, report_errors
-from backend.app.core.settings import settings
+from backend.app.core.settings import Settings, settings
 from backend.app.core.subjects import SubjectConfig, get_all_subjects
 
 router = APIRouter(prefix="/demo", tags=["Demo Readiness"])
@@ -121,7 +123,7 @@ class DemoEvalStatus(BaseModel):
 
 
 class DemoStatusResponse(BaseModel):
-    """Aggregated local client-demo readiness."""
+    """Aggregated client-demo readiness."""
 
     status: Literal["ready", "degraded", "not_ready"]
     positioning: str
@@ -200,9 +202,14 @@ async def _check_opensearch() -> DemoServiceStatus:
         return DemoServiceStatus(status="error", message="OpenSearch unavailable")
 
 
+def _provider_host(app_settings: Settings) -> str | None:
+    """The hosted provider's host name (no scheme, port, path or credentials), if it has one."""
+    return urlsplit(app_settings.openrouter_base_url).hostname
+
+
 def _remote_provider() -> str:
     """The hosted provider's host name, never its key or full URL."""
-    return urlsplit(settings.openrouter_base_url).hostname or "remote provider"
+    return _provider_host(settings) or "remote provider"
 
 
 async def _check_llm() -> DemoServiceStatus:
@@ -316,12 +323,14 @@ def _subject_statuses() -> list[DemoSubjectStatus]:
 MAX_EVAL_ERRORS_SHOWN = 3
 
 
-def _answering_model() -> str:
+def _answering_model(app_settings: Settings | None = None) -> str:
     """The LLM this server answers with: the hosted model in remote mode, else Ollama's.
 
-    The same value /demo/provenance reports, so a report records it as its model.
+    The same value /demo/provenance reports, so a report records it as its model, and the one
+    /demo/deployment names (in hybrid mode the local model, with the hosted one as fallback).
     """
-    return settings.openrouter_model if settings.llm_mode == "remote" else settings.llm_local_model
+    current = app_settings or settings
+    return current.openrouter_model if current.llm_mode == "remote" else current.llm_local_model
 
 
 def _arm_counts(results: object, metric: str) -> EvalArms | None:
@@ -443,10 +452,34 @@ def _overall_status(
     return "ready"
 
 
+# The Demo Status headline with the local model (LLM_MODE=local, the default).
+LOCAL_POSITIONING = (
+    "Controlled local OpenStax client demo; not production certification infrastructure."
+)
+
+
+def _positioning() -> str:
+    """The Demo Status headline: a "local" demo only when the local model answers everything.
+
+    In remote and hybrid mode, questions and retrieved excerpts can go to the hosted provider,
+    so the headline says so and, outside production, names the provider's host.
+    """
+    if settings.llm_mode == "local":
+        return LOCAL_POSITIONING
+    host = "" if settings.app_env == "production" else f" ({_remote_provider()})"
+    if settings.llm_mode == "remote":
+        llm = f"a hosted LLM{host}"
+    else:
+        llm = f"a local LLM with a hosted fallback{host}"
+    return (
+        f"Controlled OpenStax client demo using {llm}; not production certification infrastructure."
+    )
+
+
 @router.get("/status", response_model=DemoStatusResponse)
 async def get_demo_status():
     """
-    Return local client-demo readiness for a seeded OpenStax demo.
+    Return client-demo readiness for a seeded OpenStax demo.
 
     This endpoint is designed for demo operators and hides raw infrastructure
     details. It does not assert production readiness or compliance.
@@ -486,12 +519,49 @@ async def get_demo_status():
 
     return DemoStatusResponse(
         status=overall,
-        positioning="Controlled local OpenStax client demo; not production certification infrastructure.",
+        positioning=_positioning(),
         services=services,
         subjects=subjects,
         latest_eval=latest_eval,
         script_readiness=script_readiness,
         next_actions=next_actions,
+    )
+
+
+class DeploymentResponse(BaseModel):
+    """Which language model answers on this server (fields left out are not public)."""
+
+    llm_mode: Literal["local", "remote", "hybrid"]
+    # Whether questions and retrieved excerpts can go to a hosted provider (remote, hybrid)
+    hosted_llm: bool
+    # Outside production only: the answering model (the local one in hybrid mode), the hosted
+    # provider's host name (remote and hybrid) and the app version
+    model: str | None = None
+    provider_host: str | None = None
+    app_version: str | None = None
+
+
+@router.get("/deployment", response_model=DeploymentResponse, response_model_exclude_none=True)
+async def get_deployment(request: Request) -> DeploymentResponse:
+    """
+    Say which language model answers, for the About page.
+
+    Outside production: the LLM mode, whether a hosted provider can receive questions and
+    retrieved excerpts, the answering model (in hybrid mode the local one, with the hosted
+    provider as fallback), the provider's host name and the app version. With
+    `APP_ENV=production` only `llm_mode` and `hosted_llm`. Reads the configuration only: no
+    service is contacted, and no key, URL, path or Ollama host is returned.
+    """
+    app_settings = get_request_settings(request)
+    hosted = app_settings.llm_mode != "local"
+    if app_settings.app_env == "production":
+        return DeploymentResponse(llm_mode=app_settings.llm_mode, hosted_llm=hosted)
+    return DeploymentResponse(
+        llm_mode=app_settings.llm_mode,
+        hosted_llm=hosted,
+        model=_answering_model(app_settings),
+        provider_host=_provider_host(app_settings) if hosted else None,
+        app_version=app_settings.app_version,
     )
 
 

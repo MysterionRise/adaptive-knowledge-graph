@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Shield, Database, Cpu, Globe } from 'lucide-react';
+import DeploymentInfo from '@/components/DeploymentInfo';
 import PageHeader from '@/components/PageHeader';
 
 export const metadata: Metadata = {
@@ -19,8 +20,8 @@ export default function AboutPage() {
           <h2 className="text-2xl font-bold text-gray-900 mb-4">Overview</h2>
           <p className="text-gray-700 leading-relaxed mb-4">
             The Adaptive Knowledge Graph is a proof-of-concept for personalized
-            education using knowledge graphs, local LLMs, and adaptive learning
-            algorithms.
+            education using knowledge graphs, a language model (local by default,
+            or a hosted one you configure), and adaptive learning algorithms.
           </p>
           <p className="text-gray-700 leading-relaxed">
             It works with openly licensed OpenStax textbooks and supports several
@@ -28,6 +29,9 @@ export default function AboutPage() {
             once its textbook content has been ingested into the knowledge graph.
           </p>
         </div>
+
+        {/* The model that answers on this server, and the app version */}
+        <DeploymentInfo />
 
         {/* Key Features */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -45,8 +49,8 @@ export default function AboutPage() {
           />
           <FeatureCard
             icon={<Cpu className="w-8 h-8" />}
-            title="Local LLMs"
-            description="Quantized open models served by Ollama. Runs on an ordinary laptop or workstation; a GPU makes answers faster but is not required."
+            title="Language Model"
+            description="By default a quantized open model served by Ollama, which runs on an ordinary laptop or workstation; a GPU makes answers faster but is not required. A deployment can use a hosted model instead; the section above says which one answers here."
             color="green"
           />
           <FeatureCard
@@ -70,7 +74,7 @@ export default function AboutPage() {
                 <li>• Neo4j for knowledge graph storage</li>
                 <li>• OpenSearch for vector search</li>
                 <li>• BGE-M3 embeddings</li>
-                <li>• Local LLMs via Ollama (Llama 3.1 8B by default)</li>
+                <li>• A local model via Ollama (Llama 3.1 8B by default) or a hosted provider you configure</li>
               </ul>
             </div>
             <div>

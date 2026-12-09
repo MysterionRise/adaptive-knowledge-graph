@@ -213,6 +213,22 @@ export interface DemoStatusResponse {
 }
 
 /**
+ * Which language model answers (`GET /demo/deployment`). With `APP_ENV=production` the server
+ * sends only `llm_mode` and `hosted_llm`.
+ */
+export interface DeploymentResponse {
+  /** `local`: Ollama only; `remote`: a hosted provider; `hybrid`: Ollama, hosted fallback. */
+  llm_mode: 'local' | 'remote' | 'hybrid';
+  /** Whether questions and retrieved excerpts can go to a hosted provider. */
+  hosted_llm: boolean;
+  /** The answering model (in hybrid mode the local one). */
+  model?: string | null;
+  /** Host name of the hosted provider (remote and hybrid). */
+  provider_host?: string | null;
+  app_version?: string | null;
+}
+
+/**
  * Subject summary for listing.
  */
 export interface SubjectSummary {

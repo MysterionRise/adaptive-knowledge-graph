@@ -81,7 +81,7 @@ Frontend (Next.js)          Backend (FastAPI, backend/app/)            Services
   - `ask.py` - `/ask`, `/ask/stream`, `/retrieve` (retrieval only, no LLM; for `evaluate_rag.py --retrieval-only`). `include_trace` returns the retrieval trace (`backend/app/rag/trace.py`: stages, timings, channel ranks, fusion contributions; on by default for `/retrieve` only)
   - `quiz.py` - `/quiz/generate`, `/quiz/generate-adaptive`, `/quiz/recommendations`, `/student/*`
   - `graph.py` - `/graph/stats`, `/graph/data`, `/graph/query`, `/graph/schema`, `/concepts/*`
-  - `learning_path.py`, `subjects.py`, `demo.py` (`/demo/status`, `/demo/provenance`)
+  - `learning_path.py`, `subjects.py`, `demo.py` (`/demo/status`, `/demo/deployment`, `/demo/provenance`)
 - `backend/app/main.py` - app setup, middleware, `/health`, `/health/ready`, `/health/live`
 - `backend/app/core/settings.py` - all settings (pydantic-settings, reads `.env`)
 - `backend/app/core/subjects.py` - loads `config/subjects.yaml`

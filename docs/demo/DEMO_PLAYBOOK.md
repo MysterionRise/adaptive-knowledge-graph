@@ -50,12 +50,27 @@ Open:
 
 ### 0–3 min: What it is
 
-Say:
+With the local model (`LLM_MODE=local`, the default), say:
 
 > This is a local KG-RAG prototype over OpenStax textbooks. The interesting
 > parts are graph-aware retrieval, a local-first LLM that can be swapped for a
 > hosted one by configuration, streaming UX, generated quizzes with a mastery
 > estimate, live readiness checks and clearly stated production boundaries.
+
+With a hosted model (`LLM_MODE=remote`), say instead, with the model and the
+provider that `/demo-status` names:
+
+> This is a KG-RAG prototype over OpenStax textbooks. Today the answers come
+> from [model] via [provider], which receives the questions and the retrieved
+> excerpts; by default the LLM runs locally. The interesting parts are
+> graph-aware retrieval, the swappable LLM, streaming UX, generated quizzes
+> with a mastery estimate, live readiness checks and clearly stated production
+> boundaries.
+
+With the local model and a hosted fallback (`LLM_MODE=hybrid`), say the hosted
+line, with its second sentence as "Today a local model answers, with [model]
+via [provider] as the fallback, which receives the questions and the retrieved
+excerpts when the local model fails."
 
 Show:
 

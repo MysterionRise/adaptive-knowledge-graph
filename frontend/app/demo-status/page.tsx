@@ -49,11 +49,12 @@ const serviceLabels: Record<string, string> = {
   ollama: 'Language model',
 };
 
-// Checks of `script_readiness`; `local_llm_ready` is the name older servers send for `llm_ready`
+// Checks of `script_readiness`; `local_llm_ready` is the name older servers send for `llm_ready`.
+// Its label names no kind of model: the page cannot tell whether a local or a hosted one answers.
 const readinessLabels: Record<string, string> = {
   critical_services_ready: 'Critical services (Neo4j, OpenSearch)',
   llm_ready: 'Language model configured',
-  local_llm_ready: 'Local LLM (Ollama)',
+  local_llm_ready: 'Language model ready',
   openstax_subject_seeded: 'OpenStax subject seeded',
   latest_eval_valid: 'Latest evaluation valid',
 };
@@ -408,9 +409,10 @@ export default function DemoStatusPage() {
                     </div>
                     <StatusBadge status={service.status} />
                   </div>
-                  {/* In remote mode the language model's message names the hosted model */}
+                  {/* In remote mode the language model's message names the hosted model; the
+                      fallback names no mode, since a hosted model may answer (#362) */}
                   <p className="min-h-[44px] text-sm text-gray-600">
-                    {service.message || 'Service is available for the local demo.'}
+                    {service.message || 'Service is available.'}
                   </p>
                   {service.latency_ms != null && (
                     <p className="mt-3 text-xs font-medium text-gray-500">

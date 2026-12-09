@@ -207,6 +207,17 @@ describe('Home Page', () => {
     expect(screen.getByRole('link', { name: /Demo Status/ })).toHaveAttribute('href', '/demo-status');
   });
 
+  it('qualifies the local-LLM claim with "by default"', async () => {
+    // #362 kept this card's wording: "by default" is true in every LLM_MODE, so the card makes
+    // no local claim on a hosted-model server. The page reads no deployment data, so there is no
+    // remote-mode fixture; this pins the qualifier against a later rewording.
+    await renderHome();
+
+    expect(screen.getByRole('link', { name: /Local-First/ })).toHaveTextContent(
+      /^Local-FirstRuns on your machine with a local LLM by default$/
+    );
+  });
+
   it('attributes the content of the available subjects', async () => {
     await renderHome();
 

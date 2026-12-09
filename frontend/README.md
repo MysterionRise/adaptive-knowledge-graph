@@ -51,7 +51,7 @@ Restart the dev server after changing environment variables.
 | `/comparison` | KG-expanded retrieval versus plain retrieval |
 | `/assessment` | Adaptive quiz and mastery workflow |
 | `/demo-status` | Readiness of services, seeded data and the latest evaluation |
-| `/about` | Project overview and attribution |
+| `/about` | Project overview, the model that answers, the app version and attribution |
 
 A shared navigation bar (Graph, AI Tutor, Compare, Assessment, Demo Status,
 About) appears on every page. Below 768 px the links and the subject picker
@@ -78,7 +78,11 @@ unexpected error shows an error page with **Try again**.
   and requests recommendations. Those endpoints need `NEXT_PUBLIC_API_KEY` when
   the backend has an API key.
 - **Demo status** calls `GET /api/v1/demo/status` and reports Neo4j,
-  OpenSearch, Ollama, subject data and the validity of the latest evaluation.
+  OpenSearch, the language model (Ollama or the hosted model), subject data
+  and the validity of the latest evaluation.
+- **About** calls `GET /api/v1/demo/deployment` and names the model that
+  answers and the app version. With `APP_ENV=production` the API says only
+  whether the model is local or hosted, and the page says just that.
 
 ## Scripts
 
@@ -129,7 +133,7 @@ The app needs a running backend. It does not fall back to mock data; unit tests
 mock the API client explicitly. Useful endpoints:
 
 - `GET /health/ready`
-- `GET /api/v1/demo/status`
+- `GET /api/v1/demo/status` and `GET /api/v1/demo/deployment`
 - `GET /api/v1/subjects`
 - `GET /api/v1/graph/stats` and `GET /api/v1/graph/data`
 - `POST /api/v1/ask` and `POST /api/v1/ask/stream`

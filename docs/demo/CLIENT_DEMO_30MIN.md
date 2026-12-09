@@ -3,8 +3,9 @@
 Audience: education publishers, institutional leaders and technical
 evaluators.
 
-Scope: a local OpenStax demo of a pilot prototype. It is not production
-certification infrastructure, and the script says so.
+Scope: an OpenStax demo of a pilot prototype, with the local model by default
+or a hosted one (see [Model](#model)). It is not production certification
+infrastructure, and the script says so.
 
 ## Before the demo
 
@@ -80,6 +81,12 @@ Say:
 > relationships, adaptive practice, and quality metrics they can review.
 
 Show the home page and `/demo-status`.
+
+With a hosted model (`LLM_MODE=remote`, or `hybrid` with a hosted fallback),
+do not call the demo local. Name the model and the provider that
+`/demo-status` shows, and say that the questions, the quiz topics and the
+retrieved textbook excerpts go to that provider (in hybrid mode, when the
+local model fails), while the learner profiles stay on this machine.
 
 ### 3–8 min: Architecture
 
