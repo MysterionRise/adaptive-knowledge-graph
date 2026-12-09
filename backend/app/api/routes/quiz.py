@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from loguru import logger
 
+from backend.app.api.llm_errors import llm_unavailable
 from backend.app.api.validators import (
     DEFAULT_STUDENT_ID,
     ConceptStr,
@@ -76,9 +77,7 @@ def _quiz_generation_errors(operation: str) -> Iterator[None]:
         ) from e
     except (LLMConnectionError, LLMGenerationError) as e:
         logger.exception("{} failed, the LLM service is unavailable: {}", operation, e)
-        raise HTTPException(
-            status_code=503, detail="Quiz generation service temporarily unavailable"
-        ) from e
+        raise llm_unavailable(e, "Quiz generation service temporarily unavailable") from e
     except ValueError as e:
         if str(e).startswith(_NO_CONTENT_MESSAGE_PREFIX):
             raise HTTPException(status_code=404, detail=TOPIC_NOT_FOUND) from None
@@ -203,7 +202,14 @@ async def generate_adaptive_quiz(
     responses=error_responses(401),
 )
 async def get_student_profile(student_id: StudentIdQuery = DEFAULT_STUDENT_ID):
-    """Get student's current mastery levels for all tracked concepts."""
+    """
+    Get student's current mastery levels for all tracked concepts.
+
+    `mastery_levels` maps each tracked concept to its mastery level. `concepts` gives, per
+    concept, the same level with the answers it rests on (`attempts`, `correct_attempts`)
+    and its band (`mastery_band`: "mastered", "in_progress" or "to_learn", rule
+    `mastered-v1`, see POST /student/mastery).
+    """
     try:
         student_service = get_student_service()
         return student_service.get_profile_response(student_id)
@@ -227,12 +233,20 @@ async def update_student_mastery(
     """
     Update mastery level after answering a question.
 
-    Uses Bayesian Knowledge Tracing (BKT) when `STUDENT_BKT_ENABLED` is true (the default):
-    - P(known) starts from the current mastery level
-    - The answer updates it with Bayes' rule, using slip (0.1) and guess (0.25) probabilities
-    - A learning transition (0.1) is then applied, and P(known) is kept within [0.01, 0.99]
-    - The new mastery level is P(known), clamped to [0.1, 1.0]; the response includes
-      `bkt_p_known`
+    Uses Bayesian Knowledge Tracing (BKT) when `STUDENT_BKT_ENABLED` is true (the default),
+    with fixed parameters chosen by simulation, not fitted to learner data:
+    - P(known) starts from the current mastery level (0.3 for a concept without answers)
+    - The answer updates it with Bayes' rule, using slip 0.1 and guess 0.25 (one over the
+      four options of a quiz question)
+    - A learning step of transit 0.02 is then applied, and P(known) is kept within
+      [0.01, 0.99]; repeated wrong answers settle at about 0.023
+    - The new mastery level is P(known) with a floor of 0.1, so it lies in [0.1, 0.99]; the
+      response includes `bkt_p_known`
+
+    `mastery_band` is decided here, not by the client (rule `mastered-v1`): "mastered" needs
+    at least 5 answers, at least 80% of them correct, and a mastery level of at least 0.7;
+    "in_progress" needs a level of at least 0.4; anything else is "to_learn".
+    `total_attempts` and `correct_attempts` count the answers on the concept.
 
     With BKT disabled, a linear update applies instead: +0.15 for a correct answer and
     -0.10 for an incorrect one, clamped to [0.1, 1.0].

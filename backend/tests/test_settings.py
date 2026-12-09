@@ -162,6 +162,30 @@ def test_quiz_topic_coverage_must_be_a_share(coverage):
         Settings(_env_file=None, quiz_topic_min_term_coverage=coverage)
 
 
+@pytest.mark.parametrize("value", ["your_api_key_here", "  your_api_key_here ", "   "])
+def test_openrouter_key_placeholder_counts_as_unset(monkeypatch, value):
+    """The key placeholder an old copy of .env.example holds means no key (#353).
+
+    It used to count as a key, so a fresh copy of the template showed a hosted model as
+    ready.
+    """
+    monkeypatch.setenv("OPENROUTER_API_KEY", value)
+    assert Settings(_env_file=None).openrouter_api_key == ""
+    assert Settings(_env_file=None, openrouter_api_key=value).openrouter_api_key == ""
+
+
+def test_a_real_openrouter_key_is_kept(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-real")
+    assert Settings(_env_file=None).openrouter_api_key == "sk-or-v1-real"
+
+
+def test_env_example_leaves_the_openrouter_key_empty():
+    """The template ships without a placeholder key (#353)."""
+    env_example = Path(__file__).resolve().parents[2] / ".env.example"
+    lines = env_example.read_text(encoding="utf-8").splitlines()
+    assert "OPENROUTER_API_KEY=" in lines
+
+
 def test_subjects_config_found_from_another_working_directory(tmp_path, monkeypatch):
     """The __file__-relative fallback finds config/subjects.yaml at the repository root."""
     from backend.app.core import subjects

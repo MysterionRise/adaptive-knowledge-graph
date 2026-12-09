@@ -23,7 +23,7 @@ follow the [Quickstart](../../README.md#quickstart).
 | Grounded tutoring | KG-aware answers with citations, source snippets, the graph concepts used and related, and streaming |
 | Knowledge graph | Neo4j concepts and modules with prerequisite, related-concept and coverage edges |
 | Retrieval | OpenSearch hybrid BM25 + vector retrieval with an optional reranker |
-| Local-first LLM | Ollama by default; with `PRIVACY_LOCAL_ONLY=true` remote providers cannot be used. A hosted model (`LLM_MODE=remote`, `PRIVACY_LOCAL_ONLY=false`, `OPENROUTER_BASE_URL` pointing at any OpenAI-compatible endpoint) shows on `/demo-status` as the model that answers; the evaluation evidence is still produced in local mode |
+| Local-first LLM | Ollama by default; with `PRIVACY_LOCAL_ONLY=true` remote providers cannot be used. A hosted model (`LLM_MODE=remote`, `PRIVACY_LOCAL_ONLY=false`, `OPENROUTER_BASE_URL` pointing at any OpenAI-compatible endpoint) shows on `/demo-status` as the model that answers; the evaluation evidence is still produced in local mode and describes the local model, which `/demo-status` points out |
 | Quiz practice | LLM-generated quizzes, synthetic mastery state, a target difficulty band requested by prompt, and recommendations. Neither the delivered difficulty nor the mastery estimate is validated, so the demo scripts do not present it as adaptive; the interface still labels the mode "Adaptive" ([docs/adaptivity/README.md](../adaptivity/README.md)) |
 | Demo operations | `/demo-status` page, strict `make demo-client-check`, reset script, Node version pinned in `.node-version` |
 | Evaluation | 57 OpenStax golden cases comparing KG-expanded retrieval with plain retrieval |
@@ -78,13 +78,22 @@ pull the Ollama model first.
    The evaluation runs with the local model (the gate requires its digest). To
    answer with a hosted model during the demo, switch `.env` afterwards (see
    the [Model section of the 30-minute script](CLIENT_DEMO_30MIN.md#model))
-   and restart the API; `/demo-status` then names that model.
+   and restart the API; `/demo-status` then names that model, and its Latest
+   Evaluation card warns that the evaluated model is a different one. Say so
+   when you show the results.
 
 5. Between rehearsals, reset the synthetic learner state:
 
    ```bash
    make demo-client-reset
    ```
+
+   This resets the API's `default` learner, which the curl calls and the
+   demo gate use. The web interface sends a random learner ID per browser
+   ([#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)),
+   so a reset from the command line does not reach it: click **Reset Profile
+   (Demo)** on the Assessment page, or present from a private window, which
+   starts with no progress.
 
 Pages to have open:
 
@@ -101,14 +110,17 @@ walkthrough with the [asset capture checklist](DEMO_ASSET_CAPTURE.md).
 1. `make up`, then start Ollama even when a hosted model answers: `make doctor`
    and the local fallback need it.
 2. Set the model in `.env` (local or hosted), `make run-api`, and check that
-   `/demo-status` names the expected model.
+   `/demo-status` names the expected model. A hosted model gets a small test
+   request: a rejected key or an unknown model shows as not ready, with the
+   setting to fix.
 3. Serve the production frontend build, not the dev server:
    `cd frontend && npm run build && npm run start`.
 4. `make demo-client-check`.
 5. Open `/`, `/demo-status`, `/graph`, `/chat`, `/assessment` and `/docs`; ask
    one question to warm the caches, then clear it with **New conversation**
    (the chat keeps its conversation for the browser tab, reloads included);
-   `make demo-client-reset`.
+   `make demo-client-reset`, and **Reset Profile (Demo)** on `/assessment` if
+   you answered a quiz question in this browser.
 6. Have the screenshots and the recording from the asset checklist open as a
    backup, close DevTools, mute notifications, set the browser zoom to 125%.
 

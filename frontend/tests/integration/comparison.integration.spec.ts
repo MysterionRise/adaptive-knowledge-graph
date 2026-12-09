@@ -72,9 +72,9 @@ test.describe('Comparison Page — Integration', () => {
     // Loading indicator should appear
     await expect(page.getByText('Comparing...')).toBeVisible({ timeout: 10_000 });
 
-    // Wait for both panels to appear (use border-2 to distinguish panels from input)
-    const kgPanel = page.locator('.border-2.border-green-300');
-    const ragPanel = page.locator('.border-2.border-gray-300');
+    // Wait for both panels to appear; they are styled alike (#357), so find them by their titles
+    const kgPanel = page.getByRole('region', { name: 'KG expansion on' });
+    const ragPanel = page.getByRole('region', { name: 'KG expansion off' });
 
     await expect(kgPanel).toBeVisible({ timeout: LLM_TIMEOUT });
     await expect(ragPanel).toBeVisible({ timeout: LLM_TIMEOUT });
@@ -91,11 +91,9 @@ test.describe('Comparison Page — Integration', () => {
     }
     await expect(page.getByRole('region', { name: 'Source overlap' })).toBeVisible();
 
-    // KG panel should show expanded concepts. The box only appears when there are some; the
-    // chips are matched with `inline-block` because the "Only with KG" marks on sources share
-    // their colours.
+    // KG panel should show expanded concepts. The box only appears when there are some.
     await expect(kgPanel.getByRole('heading', { name: /^Concepts used \(\d+\):$/ })).toBeVisible();
-    const conceptChips = kgPanel.locator('.inline-block.bg-green-100.text-green-800');
+    const conceptChips = kgPanel.getByRole('list', { name: 'Concepts used' }).getByRole('listitem');
     const chipCount = await conceptChips.count();
     expect(chipCount).toBeGreaterThan(0);
   });

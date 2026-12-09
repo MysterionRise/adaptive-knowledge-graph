@@ -15,6 +15,8 @@ Tests cover:
 import asyncio
 from unittest.mock import MagicMock, patch
 
+import httpx
+import openai
 import pytest
 
 from backend.app.core.exceptions import (
@@ -924,3 +926,146 @@ class TestGraphQueryGuard:
 
         assert response.status_code == 200
         assert on_event_loop == [False]
+
+
+def _openai_status_error(status: int) -> Exception:
+    """The error langchain-openai raises for a provider's HTTP ``status``."""
+    response = httpx.Response(
+        status,
+        request=httpx.Request("POST", "https://llm.example.test/v1/chat/completions"),
+        json={"error": {"message": "Incorrect API key provided: sk-provider-echo"}},
+    )
+    error_class = {
+        401: openai.AuthenticationError,
+        403: openai.PermissionDeniedError,
+        404: openai.NotFoundError,
+        500: openai.InternalServerError,
+    }.get(status, openai.APIStatusError)
+    return error_class(f"Error code: {status}", response=response, body=None)
+
+
+def _cypher_service_failing_with(error: Exception):
+    """A real CypherQAService whose model call fails with ``error`` (no Neo4j, no network)."""
+    from backend.app.kg.cypher_qa import CypherQAService
+
+    service = CypherQAService()
+    service._graph = MagicMock(schema="(:Concept {name: STRING})")
+    service._llm = MagicMock()
+    service._llm.invoke.side_effect = error
+    service._chain = MagicMock()
+    service._chain.invoke.side_effect = error
+    return service
+
+
+@pytest.mark.unit
+class TestGraphQueryProviderRejection:
+    """A hosted provider's 401/402/403/404 names the setting to fix (#353).
+
+    The preview used to answer 200 with ``cypher: null``, and the full query "LLM service
+    temporarily unavailable".
+    """
+
+    @pytest.mark.parametrize("preview_only", [True, False], ids=["preview", "query"])
+    @pytest.mark.parametrize(
+        ("provider_status", "setting"),
+        [
+            (401, "OPENROUTER_API_KEY"),
+            (402, "OPENROUTER_API_KEY"),
+            (403, "OPENROUTER_API_KEY"),
+            (404, "OPENROUTER_MODEL"),
+        ],
+    )
+    def test_rejection_is_503_with_the_setting(
+        self, client, hosted_llm, provider_status, setting, preview_only
+    ):
+        service = _cypher_service_failing_with(_openai_status_error(provider_status))
+
+        with patch("backend.app.kg.cypher_qa.get_cypher_qa_service", return_value=service):
+            response = client.post(
+                "/api/v1/graph/query",
+                json={"question": "Which concepts cover tariffs?", "preview_only": preview_only},
+            )
+
+        assert response.status_code == 503
+        assert setting in response.json()["detail"]
+        for leaked in ("sk-provider-echo", "llm.example.test"):
+            assert leaked not in response.text
+
+    def test_other_preview_failures_still_return_no_cypher(self, client, hosted_llm):
+        service = _cypher_service_failing_with(_openai_status_error(500))
+
+        with patch("backend.app.kg.cypher_qa.get_cypher_qa_service", return_value=service):
+            response = client.post(
+                "/api/v1/graph/query",
+                json={"question": "Which concepts cover tariffs?", "preview_only": True},
+            )
+
+        assert response.status_code == 200
+        assert response.json()["cypher"] is None
+
+    @pytest.mark.parametrize("preview_only", [True, False], ids=["preview", "query"])
+    def test_the_whole_provider_reply_stays_out_of_the_log(
+        self, client, hosted_llm, captured_logs, preview_only
+    ):
+        """Review of #353: the reply is logged cut to 500 characters, and the route's
+        traceback must not carry the openai error, whose message holds the whole reply.
+        """
+        response = httpx.Response(
+            401, request=httpx.Request("POST", "https://llm.example.test/v1/chat/completions")
+        )
+        reply = "x" * 600 + " REPLY-TAIL"
+        error = openai.AuthenticationError(
+            f"Error code: 401 - {reply}", response=response, body=None
+        )
+        service = _cypher_service_failing_with(error)
+
+        with patch("backend.app.kg.cypher_qa.get_cypher_qa_service", return_value=service):
+            result = client.post(
+                "/api/v1/graph/query",
+                json={"question": "Which concepts cover tariffs?", "preview_only": preview_only},
+            )
+
+        assert result.status_code == 503
+        assert any("rejected the configured key" in message for message in captured_logs)
+        assert any("LLM failed during graph query" in message for message in captured_logs)
+        assert not any("REPLY-TAIL" in message for message in captured_logs)
+
+
+@pytest.mark.unit
+class TestGraphQueryHostedModelNotConfigured:
+    """Review of #353: without a key the graph query names it and sends nothing.
+
+    ChatOpenAI sent the empty key, and only the provider's 401 named it.
+    """
+
+    @pytest.mark.parametrize("preview_only", [True, False], ids=["preview", "query"])
+    @pytest.mark.parametrize(
+        ("setting", "detail"),
+        [
+            ("openrouter_api_key", "OPENROUTER_API_KEY is not set"),
+            ("openrouter_model", "OPENROUTER_MODEL is not set"),
+        ],
+    )
+    def test_names_the_missing_setting(
+        self, client, hosted_llm, monkeypatch, setting, detail, preview_only
+    ):
+        from backend.app.core.settings import settings
+        from backend.app.kg.cypher_qa import CypherQAService
+
+        monkeypatch.setattr(settings, setting, "")
+        service = CypherQAService()
+        service._graph = MagicMock(schema="(:Concept {name: STRING})")
+        chat_model = MagicMock()
+
+        with (
+            patch("backend.app.kg.cypher_qa.get_cypher_qa_service", return_value=service),
+            patch("langchain_openai.ChatOpenAI", chat_model),
+        ):
+            response = client.post(
+                "/api/v1/graph/query",
+                json={"question": "Which concepts cover tariffs?", "preview_only": preview_only},
+            )
+
+        assert response.status_code == 503
+        assert response.json()["detail"] == detail
+        chat_model.assert_not_called()

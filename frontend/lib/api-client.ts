@@ -5,7 +5,8 @@
  * - one base URL (`NEXT_PUBLIC_API_URL`) and the optional `X-API-Key` header,
  * - a timeout on every request, with a longer one for endpoints that wait for the LLM,
  * - `AbortSignal` support, so components can cancel requests they no longer need,
- * - one error type, `ApiError`, whose message is the backend's `detail` when there is one.
+ * - one error type, `ApiError`, whose message is the backend's `detail` when there is one,
+ * - this browser's learner id (`learner-id.ts`) as `student_id` on every learner request.
  *
  * JSON endpoints use axios; the streaming answer endpoint uses `fetch`, which exposes the
  * response body as a stream.
@@ -20,9 +21,11 @@ import {
   networkErrorMessage,
   timeoutMessage,
 } from './api-errors';
+import { getLearnerId } from './learner-id';
 import type {
   AdaptiveQuiz,
   DemoStatusResponse,
+  DeploymentResponse,
   GraphData,
   GraphStats,
   LearningPathResponse,
@@ -84,6 +87,8 @@ export function buildApiHeaders(headers: Record<string, string> = {}): Record<st
 }
 
 const subjectParam = (subject?: string) => (subject ? { subject } : {});
+/** The learner of this browser; without it the API would use its shared "default" learner. */
+const learnerParam = () => ({ student_id: getLearnerId() });
 
 function toApiError(error: unknown, baseURL: string): ApiError {
   if (error instanceof ApiError) return error;
@@ -363,7 +368,7 @@ class ApiClient {
   }
 
   /**
-   * Generate a quiz whose difficulty targets the learner's mastery of the topic.
+   * Generate a quiz whose difficulty targets this browser's learner's mastery of the topic.
    */
   async generateAdaptiveQuiz(
     topic: string,
@@ -372,7 +377,12 @@ class ApiClient {
     { signal }: RequestOptions = {}
   ): Promise<AdaptiveQuiz> {
     const { data } = await this.http.post<AdaptiveQuiz>('/quiz/generate-adaptive', null, {
-      params: { topic, num_questions: numQuestions, ...subjectParam(subject) },
+      params: {
+        topic,
+        num_questions: numQuestions,
+        ...subjectParam(subject),
+        ...learnerParam(),
+      },
       timeout: LLM_TIMEOUT_MS,
       signal,
     });
@@ -395,16 +405,20 @@ class ApiClient {
   }
 
   // ==========================================================================
-  // Student profile
+  // Student profile: this browser's learner (`learner-id.ts`)
   // ==========================================================================
 
   async getStudentProfile({ signal }: RequestOptions = {}): Promise<StudentProfileResponse> {
-    const { data } = await this.http.get<StudentProfileResponse>('/student/profile', { signal });
+    const { data } = await this.http.get<StudentProfileResponse>('/student/profile', {
+      params: learnerParam(),
+      signal,
+    });
     return data;
   }
 
   /**
-   * Record an answer; the backend returns the updated mastery estimate for the concept.
+   * Record an answer; the backend returns the updated mastery estimate for the concept, the
+   * answers it rests on and its band.
    */
   async updateStudentMastery(
     concept: string,
@@ -414,13 +428,14 @@ class ApiClient {
     const { data } = await this.http.post<MasteryUpdateResponse>(
       '/student/mastery',
       { concept, correct },
-      { signal }
+      { params: learnerParam(), signal }
     );
     return data;
   }
 
   async resetStudentProfile({ signal }: RequestOptions = {}): Promise<StudentProfileResponse> {
     const { data } = await this.http.post<StudentProfileResponse>('/student/reset', null, {
+      params: learnerParam(),
       signal,
     });
     return data;
@@ -450,10 +465,18 @@ class ApiClient {
   }
 
   /**
-   * Get the readiness of the local demo stack.
+   * Get the readiness of the demo stack.
    */
   async getDemoStatus({ signal }: RequestOptions = {}): Promise<DemoStatusResponse> {
     const { data } = await this.http.get<DemoStatusResponse>('/demo/status', { signal });
+    return data;
+  }
+
+  /**
+   * Get which language model answers (the model and version only outside production).
+   */
+  async getDeployment({ signal }: RequestOptions = {}): Promise<DeploymentResponse> {
+    const { data } = await this.http.get<DeploymentResponse>('/demo/deployment', { signal });
     return data;
   }
 }

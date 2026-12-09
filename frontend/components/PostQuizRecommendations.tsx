@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { AlertCircle, TrendingUp, BookOpen, MessageSquare, ChevronDown, ChevronUp, Sparkles, Target, RefreshCw } from 'lucide-react';
-import { INITIAL_MASTERY, MASTERY_BAND_STYLES, masteryBand } from '@/lib/mastery';
+import { INITIAL_MASTERY, MASTERY_BAND_STYLES, masteryBand, storedMasteryOf } from '@/lib/mastery';
+import { useAppStore } from '@/lib/store';
 import type { ReadingMaterial, RecommendationResponse } from '@/lib/types';
 
 interface PostQuizRecommendationsProps {
@@ -15,10 +16,14 @@ interface PostQuizRecommendationsProps {
   onAskTutor: (concept: string) => void;
 }
 
-function MasteryBar({ mastery }: { mastery?: number | null }) {
+function MasteryBar({ concept, mastery }: { concept: string; mastery?: number | null }) {
+  // This learner's record of the concept, the one Home and the learning path show
+  const record = useAppStore((state) => storedMasteryOf(state.masteryMap, concept));
   const value = mastery ?? INITIAL_MASTERY;
   const pct = Math.round(value * 100);
-  const color = MASTERY_BAND_STYLES[masteryBand(value)].bar;
+  // The record's band, as the API decided it, so a concept shown as Mastered there is coloured
+  // as mastered here too. A level without the answers behind it is never coloured as mastered.
+  const color = MASTERY_BAND_STYLES[masteryBand({ ...record, masteryLevel: value })].bar;
 
   return (
     <div className="flex items-center gap-2">
@@ -151,7 +156,7 @@ export default function PostQuizRecommendations({
                               {prereq.relationship_type === 'PREREQ' ? 'Prerequisite' : 'Related'}
                             </span>
                           </div>
-                          <MasteryBar mastery={prereq.mastery} />
+                          <MasteryBar concept={prereq.name} mastery={prereq.mastery} />
                           <div className="flex gap-2 mt-2">
                             <button
                               type="button"

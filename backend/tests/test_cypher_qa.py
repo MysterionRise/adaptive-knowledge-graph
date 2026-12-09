@@ -19,6 +19,8 @@ from langchain_openai import ChatOpenAI
 from backend.app.core.exceptions import (
     LLMConnectionError,
     LLMGenerationError,
+    LLMNotConfiguredError,
+    LLMProviderRejectedError,
     Neo4jConnectionError,
 )
 from backend.app.kg.cypher_qa import (
@@ -548,6 +550,112 @@ class TestCypherQAService:
         with pytest.raises(expected):
             service.query("Which concepts exist?")
 
+    @pytest.mark.parametrize(
+        ("status", "setting"),
+        [
+            (401, "OPENROUTER_API_KEY"),
+            (402, "OPENROUTER_API_KEY"),
+            (403, "OPENROUTER_API_KEY"),
+            (404, "OPENROUTER_MODEL"),
+        ],
+    )
+    @pytest.mark.parametrize("preview", [False, True], ids=["query", "preview"])
+    def test_provider_rejection_is_a_configuration_error(
+        self, monkeypatch, captured_logs, status, setting, preview
+    ):
+        """#353: a hosted provider's 401/402/403/404 names the setting to fix."""
+        from backend.app.core.settings import settings
+
+        monkeypatch.setattr(settings, "openrouter_base_url", "https://llm.example.test/v1")
+        error = openai.APIStatusError(
+            "Incorrect API key provided: sk-provider-echo",
+            response=httpx.Response(status, request=httpx.Request("POST", "https://llm.test")),
+            body=None,
+        )
+        service = CypherQAService()
+        service._graph = MagicMock(schema="")
+        service._llm = MagicMock()
+        service._llm.invoke.side_effect = error
+        service._chain = MagicMock()
+        service._chain.invoke.side_effect = error
+
+        with pytest.raises(LLMProviderRejectedError) as excinfo:
+            if preview:
+                service.generate_cypher_only("Which concepts exist?")
+            else:
+                service.query("Which concepts exist?")
+
+        assert (excinfo.value.status, excinfo.value.host) == (status, "llm.example.test")
+        assert setting in str(excinfo.value)
+        assert "sk-provider-echo" not in str(excinfo.value)
+        record = next(m.record for m in captured_logs if "rejected the configured" in m)
+        assert record["level"].name == "ERROR"
+        assert "llm.example.test" in record["message"]
+
+    @pytest.mark.parametrize(
+        ("status", "body", "reason", "message"),
+        [
+            (
+                400,
+                {"message": "example/no-such-model is not a valid model ID", "code": 400},
+                "model",
+                "The LLM provider does not know the configured model (HTTP 400); check "
+                "OPENROUTER_MODEL and OPENROUTER_BASE_URL",
+            ),
+            (
+                403,
+                {
+                    "code": 403,
+                    "message": "example/model requires moderation",
+                    "metadata": {"reasons": ["violence"], "flagged_input": "sk-provider-echo"},
+                },
+                "request",
+                "The LLM provider's moderation refused this request (HTTP 403)",
+            ),
+        ],
+        ids=["openrouter-unknown-model", "moderation"],
+    )
+    @pytest.mark.parametrize("preview", [False, True], ids=["query", "preview"])
+    def test_openrouter_reply_bodies_are_read(self, status, body, reason, message, preview):
+        """Review of #353: OpenRouter answers an unknown model ID with 400 and a flagged
+        question with 403. The openai client hands over the reply's ``error`` object as
+        ``body``.
+        """
+        response = httpx.Response(status, request=httpx.Request("POST", "https://llm.test"))
+        error_class = openai.BadRequestError if status == 400 else openai.PermissionDeniedError
+        error = error_class(f"Error code: {status} - {body}", response=response, body=body)
+        service = CypherQAService()
+        service._graph = MagicMock(schema="")
+        service._llm = MagicMock()
+        service._llm.invoke.side_effect = error
+        service._chain = MagicMock()
+        service._chain.invoke.side_effect = error
+
+        with pytest.raises(LLMProviderRejectedError) as excinfo:
+            if preview:
+                service.generate_cypher_only("Which concepts exist?")
+            else:
+                service.query("Which concepts exist?")
+
+        assert (excinfo.value.status, excinfo.value.reason) == (status, reason)
+        assert str(excinfo.value) == message
+
+    @pytest.mark.parametrize("status", [400, 429, 500])
+    def test_other_provider_statuses_are_not_rejections(self, status):
+        error = openai.APIStatusError(
+            "busy",
+            response=httpx.Response(status, request=httpx.Request("POST", "https://llm.test")),
+            body=None,
+        )
+        service = CypherQAService()
+        service._chain = MagicMock()
+        service._chain.invoke.side_effect = error
+
+        with pytest.raises(LLMGenerationError) as excinfo:
+            service.query("Which concepts exist?")
+
+        assert not isinstance(excinfo.value, LLMProviderRejectedError)
+
     def test_graph_connection_failure_is_not_a_value_error(self):
         driver = MagicMock()
         driver.verify_connectivity.side_effect = neo4j.exceptions.ServiceUnavailable("down")
@@ -614,6 +722,32 @@ class TestLLMSelection:
         assert llm.openai_api_key is not None
         assert llm.openai_api_key.get_secret_value() == "sk-or-test"
         assert llm.temperature == 0.0
+
+    @pytest.mark.parametrize("mode", ["remote", "hybrid"])
+    @pytest.mark.parametrize(
+        ("setting", "message"),
+        [
+            ("openrouter_api_key", "OPENROUTER_API_KEY is not set"),
+            ("openrouter_model", "OPENROUTER_MODEL is not set"),
+        ],
+    )
+    def test_a_missing_key_or_model_is_named_before_any_request(
+        self, monkeypatch, mode, setting, message
+    ):
+        """Review of #353: ChatOpenAI sent an empty key; only the provider's 401 named it."""
+        from backend.app.core.settings import settings
+
+        monkeypatch.setattr(settings, "llm_mode", mode)
+        monkeypatch.setattr(settings, "openrouter_api_key", "sk-or-test")
+        monkeypatch.setattr(settings, setting, "")
+        service = CypherQAService()
+        service._graph = MagicMock(schema="")
+
+        with pytest.raises(LLMNotConfiguredError, match=f"^{message}$"):
+            _ = service.llm
+        with pytest.raises(LLMNotConfiguredError, match=f"^{message}$"):
+            service.generate_cypher_only("Which concepts exist?")  # not None
+        assert service._llm is None
 
     def test_remote_temperature_can_be_left_out(self, monkeypatch):
         # OPENROUTER_SEND_TEMPERATURE=false: langchain-openai omits a None temperature

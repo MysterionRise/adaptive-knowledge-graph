@@ -355,6 +355,41 @@ From 0.3.0, with data seeded by that release:
   `fsspec` back from 2026.9.0 to 2026.7.0, and 1.23 lifts the cap. No other
   locked version changes. Minor updates of `neo4j-graphrag` now come through
   the weekly Dependabot group again.
+- The AI Tutor says under the question box, before the first question, that
+  each question is answered on its own: earlier messages are not sent, so a
+  question must name its topic
+  ([#356](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/356)).
+  The line is the question box's accessible description. The OpenAPI
+  descriptions of `/ask` and `/ask/stream` say that the API keeps no
+  conversation, and the demo scripts call their second chat question a second
+  question from the same chapter, not a follow-up. The chat still sends only
+  the question and its settings.
+- Compare and Demo Status no longer present KG expansion as the better side
+  ([#357](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/357),
+  [#360](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/360)):
+  - **Compare.** The two answers sit in matching cards, "KG expansion on" and
+    "KG expansion off", with no green accent or icon on one side only; the
+    page is now "KG Expansion On and Off". The explainer is shown before the
+    first question: the two answers often cite the same passages, and Demo
+    Status (linked) shows how often KG expansion helped, made no difference or
+    hurt.
+  - **Demo Status.** Latest Evaluation names the model that answered the
+    evaluation, its LLM mode and the date. When this server answers with another
+    model, it warns that the results are the evaluated model's (a warning on the
+    page; the demo gate does not compare models). Each difference reads in words
+    ("KG lower by 10.2 pp") with both modes' counts ("KG 35 of 49 (71%) vs plain
+    40 of 49 (82%)"), refusal and injection rates carry their counts ("3 of 4"),
+    and the card adds the per-case outcomes ("Same on 40, KG better on 2, worse
+    on 7") for each metric with pairs, and the report's claim when it has one.
+  - **API.** `latest_eval` in `/api/v1/demo/status` adds `model`, `llm_mode`,
+    `answering_model`, per-mode `{hits, cases, rate}` for citation hit,
+    unsupported refusal and prompt-injection resistance (counted from the
+    report's per-case results), `kg_mrr_avg`, `plain_mrr_avg`, `paired` and
+    `claim`. The existing fields are unchanged.
+  - **Demo guides.** The 30-minute script no longer says the evaluation
+    evidence is the same with a hosted model: citation hit rate and MRR
+    measure retrieval, but the refusal and prompt-injection rates describe the
+    local model's answers.
 
 ### Fixed
 
@@ -410,6 +445,23 @@ From 0.3.0, with data seeded by that release:
   URL, so a reload or Back to the chat no longer asks it again and adds it to
   the conversation each time
   ([#373](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/373)).
+- A hosted-model deployment is described truthfully
+  ([#362](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/362)).
+  With `LLM_MODE=remote`, the demo scripts, Demo Status and About still said
+  "local". The Demo Status headline now names the hosted LLM and, outside
+  `APP_ENV=production`, its provider's host; a service card without a message
+  reads "Service is available.". A new public `GET /api/v1/demo/deployment`
+  returns the LLM mode, whether a hosted provider can receive questions, the
+  answering model, the provider's host and the app version; with
+  `APP_ENV=production` only the first two. It reads the configuration only. The
+  About page shows the model and the app version from it, or "A hosted model"
+  in production, and its static copy names both options. The openings of
+  `DEMO_5MIN.md`, `DEMO_PLAYBOOK.md` and `CLIENT_DEMO_30MIN.md` gain a hosted
+  and a hybrid variant, the 30-minute script's scope line names both models,
+  `DEMO_PLAN.md` says not to present the architecture slide as all local after
+  switching to a hosted model, and `TRUST_AND_PRIVACY.md` and
+  `CLIENT_LEAVE_BEHIND.md` gain a hosted section with what goes to the
+  provider. Local mode keeps the local wording.
 - Learning paths, `/concepts/{c}/prerequisites` and `/concepts/{c}/dependents`
   listed a concept once for each path length that reached it
   ([#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351)).
@@ -442,6 +494,102 @@ From 0.3.0, with data seeded by that release:
   Assessment page's "The American Revolution" (the gate asked "American
   Revolution" before) and "The Constitution". A test keeps the file's starters
   equal to those in `frontend/lib/examples.ts`.
+- The mastery estimate no longer drifts upward for a learner who does not
+  improve, and a concept counts as mastered only with evidence
+  ([#399](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/399),
+  [#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)):
+  - **Learning step.** BKT added its learning step (transit 0.1) after every
+    answer, wrong ones included. Simulated learners who answer half of the
+    questions right ended 12 answers at 0.58 on average, where their answers
+    support 0.38. The transit is now 0.02, chosen in a seeded simulation
+    (`backend/tests/test_student_calibration.py`: 400 learners and 12 answers
+    for each accuracy from 0.33 to 0.85, every mean within 0.1 of the level
+    the answers support); it is not fitted to learner data. From the initial
+    0.3, one correct answer now gives 0.615 (was 0.646) and one wrong answer
+    0.1 (was 0.149).
+  - **Parameters.** Slip 0.1 and guess 0.25, one over the four options of a
+    question, are unchanged. A quiz reply whose question has other option ids
+    (read in lower case, so "A" to "D" still pass) or another number of
+    options is now invalid (502). The parameters are one constant
+    (`BKT_PARAMETERS`) and no longer stored with each concept; stored profiles
+    still load, and the old keys are dropped on the next answer.
+  - **Band.** The API decides each concept's band (`mastered-v1`): "mastered"
+    needs at least 5 answers, at least 80% of them correct, and a mastery
+    level of at least 0.7, so in this band two correct answers no longer
+    count. `/student/mastery` returns `correct_attempts` and `mastery_band`;
+    `/student/profile` adds `concepts`, with each concept's level, answer
+    counts and band (`mastery_levels` stays). The profile rounds levels to 3
+    places, as the reply to an answer does, so a page no longer shows 62%
+    right after an answer and 61% after a reload. The interface shows this
+    band (next entry). The seeded demo learner's strong areas now have the
+    answers the band asks for. The `/student/mastery` description states the
+    parameters and the real range, [0.1, 0.99] in BKT mode (it said
+    [0.1, 1.0]).
+- Every visitor shared one learner, and the interface called a concept
+  "Mastered" from its level alone
+  ([#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)):
+  - **A learner per browser.** The interface sent no `student_id`, so the API
+    used its `default` learner for everyone, and a first visit showed the
+    progress of earlier visitors. Each browser now draws a random learner id
+    (`l-` and 32 hex characters, kept in localStorage as `akg-learner-id`)
+    and sends it with the profile, answer, reset, adaptive quiz and
+    recommendation requests. A new browser or a private window starts with no
+    progress, and **Reset Profile** resets only that browser's learner. The
+    id is not an account: anyone who knows it can read or change that
+    learner (with the API key, when one is set), and it travels in request
+    URLs
+    ([#73](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/73)).
+    The API's own default stays `default`, so the curl walk-throughs and the
+    demo scripts work as before, but they no longer reach the interface's
+    learner: the seeded demo learner is `default`.
+  - **Mastered with evidence.** Home, the learning path and the assessment
+    (with the prerequisite bars of the quiz results) show the API's band, so
+    two correct answers no longer show "Mastered", and a level without
+    answers (from an older API) is at most "In Progress". Home, the mastery
+    card and the quiz feedback and results say how many answers the level
+    rests on ("3 answers, 2 correct"). A level the page has no record of,
+    sent with an adaptive quiz when the profile could not be loaded, is shown
+    without a count rather than as "No answers yet".
+  - **No local estimate.** After an answer the interface added 0.15 to the
+    level (or took 0.10 off) until the API replied, a number the API never
+    computed. It now shows the API's level, counts and band, and keeps the
+    previous record when the update fails. When the replies to two answers
+    on one concept arrive out of order, the later answer's record stays. A
+    profile requested before an answer no longer replaces that answer's
+    record, and after **Reset Profile** the replies to earlier requests no
+    longer bring back records from before the reset.
+- A hosted model whose provider rejects the key or the model is reported as such
+  ([#353](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/353)).
+  With `LLM_MODE=remote`, `/health/ready` and Demo Status reported the model as
+  ready whenever a key and a model were set, so a rejected key or an unknown
+  model showed up with the first question, as "temporarily unavailable". They
+  now send the provider a small chat completion (16 tokens at most), built like
+  a real call. The result is kept for five minutes, or one minute after a
+  failure, so the model answers at most 12 checks an hour, and only while
+  something polls. A provider 400 (OpenRouter's answer to an unknown model ID),
+  401, 402, 403 or 404, or no key or model, makes `/health/ready` answer 503 and
+  Demo Status not ready, with the setting to fix (`OPENROUTER_API_KEY`,
+  `OPENROUTER_MODEL` or `OPENROUTER_SEND_TEMPERATURE`); a 429, 5xx or timeout
+  shows as degraded. The same rejection on a real call (a 401, 402, 403, 404 or
+  a 400 naming an unknown model), and a real call without a key or a model
+  (which sends nothing), answers 503 naming that setting on `/ask`,
+  `/ask/stream` (in its `error` event), both quiz routes and `/graph/query`,
+  whose preview answered 200 without a query before. Readiness shows a
+  rejection at once, except a 403, which OpenRouter also sends when its
+  moderation flags a question: that one says the request was refused, and
+  readiness is left to its own check. A 402 that only real calls get (credit
+  left for the check's 16 tokens, not for an answer) shows for a minute after
+  each such call. Recommendations still drop only the deep dive. Provider
+  errors on answers and quizzes name the configured host instead of
+  "OpenRouter"; clients never see the provider's reply, and it is logged cut to
+  500 characters (on graph queries only for a rejection). The
+  `your_api_key_here` placeholder of `.env.example` counts as no key, and the
+  template now leaves the key empty. Local mode is unchanged. Hybrid mode sends
+  nothing new and answers as before while its models work; a fallback call or a
+  graph query (graph queries always use the hosted model in hybrid mode) that
+  the provider rejects, or a graph query without a key or a model, now names
+  the setting as in remote mode. A hybrid fallback without a key or a model is
+  skipped, and Ollama's error is reported, still as "temporarily unavailable".
 - Hosted Claude 5.x models through Anthropic's OpenAI-compatible endpoint
   answered every request with HTTP 400 ("`temperature` is deprecated for this
   model"), so answers, quizzes, recommendations and graph queries all failed
@@ -486,6 +634,13 @@ From 0.3.0, with data seeded by that release:
   The `picomatch` advisory GHSA-fc5q-39xc-vjpf was withdrawn on 18 November,
   so its entry is gone. The advisory job in CI failed on `main` because of
   these.
+- A third `glob` advisory in the frontend's dev-only tooling is allowlisted
+  until 2027-01-31
+  ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)).
+  GHSA-c6wh-w8c3-cv3g affects `glob` 10.5.0 and 13.0.6, which come in through
+  jest 30 and tailwindcss 3 (sucrase) and are not in the production bundle; the
+  fix is only in `glob` 14.0.6, a major those tools do not accept yet. The
+  advisory job in CI failed on every branch because of it.
 - Quizzes are tied to their topic, their answer key is no longer guessable,
   and their questions no longer refer to a text the student never sees
   ([#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347),

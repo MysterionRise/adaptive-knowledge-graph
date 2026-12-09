@@ -24,7 +24,8 @@ def create_demo_profile(student_id: str = "default") -> dict:
 
     # US History topics — mix of mastered, in-progress, and weak areas
     us_history_concepts = {
-        # Strong areas (80%+ mastery) — student has studied these well
+        # Strong areas (0.7+ mastery) — student has studied these well. Each has the evidence
+        # the server's "mastered" band asks for: 5+ answers, 80%+ of them correct (#350).
         "The American Revolution": {
             "concept_name": "The American Revolution",
             "mastery_level": 0.85,
@@ -35,8 +36,8 @@ def create_demo_profile(student_id: str = "default") -> dict:
         "The Constitution": {
             "concept_name": "The Constitution",
             "mastery_level": 0.78,
-            "attempts": 9,
-            "correct_attempts": 7,
+            "attempts": 10,
+            "correct_attempts": 8,
             "last_assessed": (now - timedelta(hours=3)).isoformat(),
         },
         "Colonial America": {
@@ -113,13 +114,13 @@ def create_demo_profile(student_id: str = "default") -> dict:
         },
     }
 
-    # Economics topics — mix of strong, medium, and weak areas
+    # Economics topics — mix of strong (mastered, as above), medium, and weak areas
     economics_concepts = {
         "Supply and Demand": {
             "concept_name": "Supply and Demand",
             "mastery_level": 0.72,
-            "attempts": 8,
-            "correct_attempts": 6,
+            "attempts": 10,
+            "correct_attempts": 8,
             "last_assessed": (now - timedelta(hours=6)).isoformat(),
         },
         "Market Equilibrium": {

@@ -33,7 +33,9 @@ curl http://localhost:11434/api/tags
 # 4. Start the API (restart it after changing .env)
 make run-api
 
-# 5. Reset the learner profile for a clean demo
+# 5. Reset the API's default learner, the one the curl calls below use.
+#    The web interface has its own learner per browser: start it fresh with
+#    Reset Profile (Demo) on the Assessment page, or in a private window.
 curl -X POST http://localhost:8000/api/v1/student/reset
 
 # 6. Start the frontend
@@ -61,7 +63,10 @@ Talking points per slide:
 - **Slide 2:** how: regular RAG (5 steps) compared with KG-aware RAG, which
   adds concept extraction, graph traversal and cross-encoder reranking.
 - **Slide 3:** architecture, all local: Next.js, FastAPI, Neo4j, OpenSearch
-  and Ollama, with two seeded subjects.
+  and Ollama, with two seeded subjects. With a hosted model (`LLM_MODE=remote`
+  or `hybrid`), do not present it as all local: name the model and the
+  provider that `/demo-status` shows, and say that the questions and the
+  retrieved excerpts go to that provider.
 
 ### Step 1: Ask a question (3 min)
 
@@ -155,48 +160,58 @@ curl -X POST 'http://localhost:8000/api/v1/quiz/generate-adaptive?topic=The+Civi
 
 ### Step 4: BKT mastery progression (3 min)
 
-Show Bayesian mastery updates live:
+Show Bayesian mastery updates live. The curl calls name no `student_id`, so
+they update the API's `default` learner; the web interface keeps a learner per
+browser and does not show these answers.
 
 ```bash
-# Answer 1 (correct): 0.30 -> 0.646, a large Bayesian jump
+# Answer 1 (correct): 0.30 -> 0.615, a large Bayesian jump
 curl -X POST http://localhost:8000/api/v1/student/mastery \
   -H 'Content-Type: application/json' \
   -d '{"concept":"The Civil War","correct":true}'
-# -> {"previous_mastery":0.3,"new_mastery":0.646,"bkt_p_known":0.6461,"target_difficulty":"medium"}
+# -> {"previous_mastery":0.3,"new_mastery":0.615,"target_difficulty":"medium","total_attempts":1,"bkt_p_known":0.6146,"correct_attempts":1,"mastery_band":"in_progress"}
 
-# Answer 2 (correct): 0.646 -> 0.881
-# Answer 3 (correct): 0.881 -> 0.967
-# Answer 4 (incorrect): 0.967 -> 0.819, a clear drop
+# Answer 2 (correct): 0.615 -> 0.855
+# Answer 3 (correct): 0.855 -> 0.956
+# Answer 4 (incorrect): 0.956 -> 0.748, a clear drop
 curl -X POST http://localhost:8000/api/v1/student/mastery \
   -H 'Content-Type: application/json' \
   -d '{"concept":"The Civil War","correct":false}'
 
-# Answer 5 (correct): 0.819 -> 0.948, recovers but not fully
+# Answer 5 (correct): 0.748 -> 0.916, and the band becomes "mastered"
 ```
 
-**Recorded trace** from a test run:
+**Recorded trace** from a test run (`backend/tests/test_student_calibration.py`
+replays it):
 
 ```text
-Answer 1 (correct): 0.300 → 0.646 | bkt=0.6461 | difficulty=medium
-Answer 2 (correct): 0.646 → 0.881 | bkt=0.8811 | difficulty=hard
-Answer 3 (correct): 0.881 → 0.967 | bkt=0.9675 | difficulty=hard
-Answer 4 (incorrect): 0.967 → 0.819 | bkt=0.8188 | difficulty=hard
-Answer 5 (correct): 0.819 → 0.948 | bkt=0.9479 | difficulty=hard
+Answer 1 (correct): 0.300 → 0.615 | bkt=0.6146 | difficulty=medium | band=in_progress
+Answer 2 (correct): 0.615 → 0.855 | bkt=0.8546 | difficulty=hard | band=in_progress
+Answer 3 (correct): 0.855 → 0.956 | bkt=0.9558 | difficulty=hard | band=in_progress
+Answer 4 (incorrect): 0.956 → 0.748 | bkt=0.7476 | difficulty=hard | band=in_progress
+Answer 5 (correct): 0.748 → 0.916 | bkt=0.9160 | difficulty=hard | band=mastered
 ```
 
 **Talking points:**
 
 - The earlier model was linear (+0.15 / −0.10) and could not model guessing or
   slipping.
-- BKT uses four parameters: P(L), P(Transit) = 0.1, P(Slip) = 0.1 and
-  P(Guess) = 0.25.
+- BKT uses four parameters: P(L) starts at 0.3, P(Transit) = 0.02,
+  P(Slip) = 0.1 and P(Guess) = 0.25, one over the four options (a blind pick
+  is right one time in four).
 - The response includes `bkt_p_known`, the Bayesian probability that the
-  learner knows the skill.
-- Three correct answers raise the estimate to 0.97; one wrong answer drops it
-  to 0.82 because the model accounts for slips and guesses.
+  learner knows the skill, and the answers it rests on (`total_attempts` and
+  `correct_attempts`).
+- Two correct answers raise the estimate to 0.85, but the concept is not
+  "mastered" yet. The server decides the band: "mastered" needs at least 5
+  answers, at least 80% of them correct, and an estimate of at least 0.7.
+  Answer 5 (4 of 5 correct) gets there.
+- One wrong answer drops the estimate from 0.96 to 0.75 because the model
+  accounts for slips and guesses.
 - BKT is a standard model from the learning-science literature (Corbett and
-  Anderson, 1994). The parameters here are fixed defaults, not fitted to
-  learner data.
+  Anderson, 1994). The parameters here are fixed. The transit was chosen in a
+  simulation so that the estimate of a learner who does not improve does not
+  drift upward; none of the parameters is fitted to learner data.
 - `STUDENT_BKT_ENABLED=false` switches back to the linear model.
 
 ### Slide 5: What's next (1 min)
@@ -209,7 +224,7 @@ remaining roadmap covers more subjects and deeper evaluation.
 ## Warm-up commands (5 minutes before the demo)
 
 ```bash
-# 1. Reset the profile for a clean state
+# 1. Reset the curl calls' learner ("default") for a clean state
 curl -X POST http://localhost:8000/api/v1/student/reset
 
 # 2. Warm up OpenSearch, Neo4j, the reranker and Ollama with one call.
@@ -219,7 +234,7 @@ curl -X POST http://localhost:8000/api/v1/ask \
   -H 'Content-Type: application/json' \
   -d '{"question":"What was the Stamp Act?","subject":"us_history","top_k":5}'
 
-# 3. Reset the profile again after the warm-up
+# 3. Reset that learner again after the warm-up
 curl -X POST http://localhost:8000/api/v1/student/reset
 
 # 4. Check that everything is healthy
@@ -227,13 +242,19 @@ curl http://localhost:8000/health/ready
 curl http://localhost:8000/api/v1/graph/stats
 ```
 
+These resets reach only the API's `default` learner. The web interface sends a
+random learner ID per browser
+([#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)):
+to start it fresh, use **Reset Profile (Demo)** on the Assessment page or a
+private window.
+
 ---
 
 ## Fallback options
 
 | Issue | Fallback |
 | --- | --- |
-| Ollama not responding | Restart Ollama and warm it up again. Only if the audience has approved remote calls: set `PRIVACY_LOCAL_ONLY=false`, `LLM_MODE=remote` and `OPENROUTER_API_KEY` in `.env`, then restart the API |
+| Ollama not responding | Restart Ollama and warm it up again. Only if the audience has approved remote calls: set `PRIVACY_LOCAL_ONLY=false`, `LLM_MODE=remote` and `OPENROUTER_API_KEY` in `.env`, then restart the API. From then on, do not present slide 3 as all local: name the model and the provider that `/demo-status` shows |
 | Reranker model download slow | Set `RERANKER_ENABLED=false` and demo without it |
 | Frontend not starting | Demo entirely through the Swagger UI at `localhost:8000/docs` |
 | Neo4j down | KG expansion is skipped automatically; hybrid search still works |
@@ -245,11 +266,14 @@ curl http://localhost:8000/api/v1/graph/stats
 | --- | --- | --- | --- |
 | `/api/v1/ask` | POST | JSON: question, subject, top_k | Q&A with KG-aware RAG and the reranker |
 | `/api/v1/ask/stream` | POST | JSON: same as `/ask` | Streaming answer (SSE) |
-| `/api/v1/student/mastery` | POST | JSON: concept, correct | BKT mastery update |
-| `/api/v1/student/profile` | GET | none | Mastery levels |
-| `/api/v1/student/target-difficulty` | GET | query: concept | Difficulty for a concept |
-| `/api/v1/student/reset` | POST | none | Reset the profile for a demo |
-| `/api/v1/quiz/generate-adaptive` | POST | query: topic, subject, num_questions | Quiz generation with a difficulty band requested by prompt |
+| `/api/v1/student/mastery` | POST | JSON: concept, correct; query: student_id | BKT mastery update |
+| `/api/v1/student/profile` | GET | query: student_id | Mastery levels, answer counts and bands |
+| `/api/v1/student/target-difficulty` | GET | query: concept, student_id | Difficulty for a concept |
+| `/api/v1/student/reset` | POST | query: student_id | Reset the profile for a demo |
+| `/api/v1/quiz/generate-adaptive` | POST | query: topic, subject, num_questions, student_id | Quiz generation with a difficulty band requested by prompt |
 | `/api/v1/graph/stats` | GET | none | Knowledge-graph statistics |
 | `/api/v1/graph/data` | GET | query: subject, limit | Graph visualization data |
 | `/api/v1/subjects` | GET | none | Available subjects |
+
+`student_id` defaults to `default`, the learner of the curl calls above; the
+web interface sends its per-browser learner ID.

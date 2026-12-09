@@ -1,7 +1,8 @@
 # 5-Minute Demo Script
 
-A short version of the local OpenStax demo. It shows a pilot prototype, not a
-production certification product.
+A short version of the OpenStax demo, with the local model (the default) or a
+hosted one. It shows a pilot prototype, not a production certification
+product.
 
 ## Before the demo
 
@@ -29,17 +30,36 @@ answers say ([scripted_questions.yaml](scripted_questions.yaml)).
 
 Decide which model answers before `make run-api` (see the
 [Model section of the 30-minute script](CLIENT_DEMO_30MIN.md#model)); the
-evaluation above runs in local mode either way.
+evaluation above runs in local mode either way. The opening below has a line
+for each model.
 
 ## 0:00–0:45: What it is
 
 Open `http://localhost:3000` and `/demo-status`.
 
-Say:
+With the local model (`LLM_MODE=local`, the default), say:
 
 > This is a local demo of AI over approved course content: citations,
 > graph-aware retrieval, generated quizzes with a mastery estimate and
 > measurable quality checks over OpenStax material.
+
+With a hosted model (`LLM_MODE=remote`), do not call the demo local. Say
+instead, with the model and the provider that `/demo-status` names:
+
+> This is a demo of AI over approved course content: citations, graph-aware
+> retrieval, generated quizzes with a mastery estimate and measurable quality
+> checks over OpenStax material. Today the answers come from [model] via
+> [provider]: the questions, the quiz topics and the retrieved textbook
+> excerpts go to that provider, and the learner profiles stay on this
+> machine.
+
+With the local model and a hosted fallback (`LLM_MODE=hybrid`), do not call
+the demo local either. Say the hosted line, with its second sentence as:
+
+> Today a local model answers, with [model] via [provider] as the fallback:
+> when the local model fails, the questions, the quiz topics and the retrieved
+> textbook excerpts go to that provider, and the learner profiles stay on this
+> machine.
 
 ## 0:45–1:35: Knowledge graph
 
@@ -99,7 +119,8 @@ before the project uses the word.
 
 ## 3:50–5:00: Evidence and next steps
 
-Show `/demo-status` and `docs/evals/latest.md`.
+Show `/demo-status` and `docs/evals/latest.md`. With a hosted model, say that
+the evaluation was run with the local model, not with the one answering today.
 
 Say:
 

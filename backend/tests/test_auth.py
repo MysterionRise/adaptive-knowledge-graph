@@ -137,6 +137,11 @@ class TestProductionApp:
 
         assert response.status_code == 401
 
+    @pytest.mark.parametrize("path", ["/", "/api/v1/demo/deployment"])
+    def test_public_routes_need_no_key(self, production_client, path):
+        """Routes that read only the configuration answer without a key (no service calls)."""
+        assert production_client.get(path).status_code == 200
+
     def test_non_ascii_key_on_a_protected_route_is_401(self, production_client):
         response = production_client.get(
             "/api/v1/student/profile", headers={"X-API-Key": NON_ASCII_KEY}

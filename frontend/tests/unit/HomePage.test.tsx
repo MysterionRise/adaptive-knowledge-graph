@@ -168,19 +168,82 @@ describe('Home Page', () => {
       expect(screen.getByRole('link', { name: 'Take Assessment' })).toHaveAttribute('href', '/assessment');
     });
 
-    it('links each tracked concept to the tutor', async () => {
+    it('links each tracked concept to the tutor, with the answers its mastery rests on', async () => {
       useAppStore.setState({
         masteryMap: {
-          'Stamp Act': { conceptName: 'Stamp Act', masteryLevel: 0.8, attempts: 2, lastAssessed: null },
+          'Stamp Act': {
+            conceptName: 'Stamp Act',
+            masteryLevel: 0.8,
+            attempts: 2,
+            correctAttempts: 2,
+            lastAssessed: null,
+          },
         },
       });
 
       await renderHome();
 
-      expect(screen.getByRole('link', { name: 'Stamp Act 80%' })).toHaveAttribute(
+      expect(screen.getByRole('link', { name: 'Stamp Act 80% 2 answers, 2 correct' })).toHaveAttribute(
         'href',
         '/chat?question=Explain%20Stamp%20Act'
       );
+    });
+
+    /** The number shown above a band's label in the progress summary. */
+    const summaryCount = (label: string) =>
+      screen.getAllByText(label).find((element) => element.tagName === 'P')?.previousSibling;
+
+    it('does not count two correct answers as mastered (#350)', async () => {
+      // The API's records after two correct answers from 0.3, and after 5 answers, 4 correct
+      useAppStore.setState({
+        masteryMap: {
+          'Stamp Act': {
+            conceptName: 'Stamp Act',
+            masteryLevel: 0.855,
+            attempts: 2,
+            correctAttempts: 2,
+            band: 'in_progress',
+            lastAssessed: null,
+          },
+          'Tea Act': {
+            conceptName: 'Tea Act',
+            masteryLevel: 0.916,
+            attempts: 5,
+            correctAttempts: 4,
+            band: 'mastered',
+            lastAssessed: null,
+          },
+        },
+      });
+
+      await renderHome();
+
+      expect(summaryCount('Mastered')).toHaveTextContent('1');
+      expect(summaryCount('In Progress')).toHaveTextContent('1');
+      expect(summaryCount('Total Tracked')).toHaveTextContent('2');
+      expect(screen.getByRole('link', { name: /^Stamp Act/ })).toHaveTextContent('2 answers, 2 correct');
+      expect(screen.getByRole('link', { name: /^Tea Act/ })).toHaveTextContent('5 answers, 4 correct');
+    });
+
+    it('does not count a level without answers as mastered', async () => {
+      // What an API from before #350 sends: levels only
+      useAppStore.setState({
+        masteryMap: {
+          Constitution: {
+            conceptName: 'Constitution',
+            masteryLevel: 0.9,
+            attempts: 0,
+            correctAttempts: 0,
+            lastAssessed: null,
+          },
+        },
+      });
+
+      await renderHome();
+
+      expect(summaryCount('Mastered')).toHaveTextContent('0');
+      expect(summaryCount('In Progress')).toHaveTextContent('1');
+      expect(screen.getByRole('link', { name: /^Constitution/ })).toHaveTextContent('No answers yet');
     });
   });
 
@@ -205,6 +268,17 @@ describe('Home Page', () => {
       expect(screen.getByRole('heading', { level: 4, name: feature })).toBeInTheDocument();
     }
     expect(screen.getByRole('link', { name: /Demo Status/ })).toHaveAttribute('href', '/demo-status');
+  });
+
+  it('qualifies the local-LLM claim with "by default"', async () => {
+    // #362 kept this card's wording: "by default" is true in every LLM_MODE, so the card makes
+    // no local claim on a hosted-model server. The page reads no deployment data, so there is no
+    // remote-mode fixture; this pins the qualifier against a later rewording.
+    await renderHome();
+
+    expect(screen.getByRole('link', { name: /Local-First/ })).toHaveTextContent(
+      /^Local-FirstRuns on your machine with a local LLM by default$/
+    );
   });
 
   it('attributes the content of the available subjects', async () => {

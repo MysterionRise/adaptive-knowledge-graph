@@ -21,6 +21,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from backend.app.api.llm_errors import llm_error_detail, llm_unavailable
 from backend.app.api.validators import (
     QuestionStr,
     SubjectId,
@@ -233,6 +234,9 @@ async def ask_question(body: QuestionRequest, request: Request):
     """
     Answer a question using KG-aware RAG.
 
+    Each request is answered on its own: the API keeps no conversation, and the request
+    carries no earlier questions or answers, so a question must name its topic.
+
     This is the main demo endpoint that showcases:
     1. Knowledge graph query expansion (if enabled)
     2. Semantic retrieval from OpenSearch
@@ -240,7 +244,9 @@ async def ask_question(body: QuestionRequest, request: Request):
     4. Subject-specific attribution and prompts
 
     Errors: 404 unknown subject or no relevant content, 422 invalid input (including
-    HTML markup), 502 empty LLM answer, 503 LLM or search backend unavailable.
+    HTML markup), 502 empty LLM answer, 503 LLM or search backend unavailable. A 503 for a
+    hosted model without a key or a model, or whose provider rejected them, says which
+    setting to fix.
     """
     ensure_no_markup(body.question, field="question")
     try:
@@ -289,7 +295,7 @@ async def ask_question(body: QuestionRequest, request: Request):
         ) from None
     except (LLMGenerationError, LLMConnectionError) as e:
         logger.exception("LLM generation failed: {}", e)
-        raise HTTPException(status_code=503, detail="LLM service temporarily unavailable") from e
+        raise llm_unavailable(e) from e
     except aiohttp.ClientError as e:
         logger.exception("Service connection error: {}", e)
         raise HTTPException(status_code=503, detail="Service temporarily unavailable") from e
@@ -536,7 +542,7 @@ async def _retrieve_context_or_http_error(
         ) from None
     except (LLMGenerationError, LLMConnectionError) as e:
         logger.exception("LLM error in {}: {}", label, e)
-        raise HTTPException(status_code=503, detail="LLM service temporarily unavailable") from e
+        raise llm_unavailable(e) from e
     except aiohttp.ClientError as e:
         logger.exception("Service connection error in {}: {}", label, e)
         raise HTTPException(status_code=503, detail="Service temporarily unavailable") from e
@@ -599,11 +605,15 @@ async def ask_question_stream(body: QuestionRequest, request: Request):
     """
     Answer a question using KG-aware RAG with SSE streaming.
 
+    Each request is answered on its own: the API keeps no conversation, and the request
+    carries no earlier questions or answers, so a question must name its topic.
+
     Streams tokens as they arrive from the LLM. Sends metadata
     (sources, expanded_concepts) as the first SSE event, then
     streams answer tokens, and finally sends a [DONE] event.
     If the LLM fails mid-stream or produces an empty answer, an
-    `error` event is sent before [DONE].
+    `error` event is sent before [DONE]; when a hosted model has no key or
+    model, or its provider rejected them, it says which setting to fix.
     """
     ensure_no_markup(body.question, field="question")
     ctx = await _retrieve_context_or_http_error(
@@ -657,7 +667,10 @@ async def ask_question_stream(body: QuestionRequest, request: Request):
         except Exception as e:
             stream_failed = True
             logger.exception("Streaming LLM error: {}", e)
-            yield _sse_event({"type": "error", "content": "An error occurred during streaming"})
+            # A missing or rejected key or model says which setting to fix; other failures
+            # stay generic
+            detail = llm_error_detail(e) or "An error occurred during streaming"
+            yield _sse_event({"type": "error", "content": detail})
 
         if not (received_text or stream_failed or client_disconnected):
             logger.warning("LLM stream produced an empty answer")

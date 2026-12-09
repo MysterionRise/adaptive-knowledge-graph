@@ -134,7 +134,10 @@ vulnerabilities:
   The frontend sends the key from `NEXT_PUBLIC_API_KEY`, which is compiled into
   the JavaScript bundle and therefore public: until #73 is fixed, anyone who can
   load the frontend can read or change any learner profile. Use pseudonymous
-  learner IDs only, never names, emails or student numbers.
+  learner IDs only, never names, emails or student numbers. The frontend gives
+  each browser a random learner ID
+  ([#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)),
+  which keeps visitors' progress apart but is not a credential.
 - Quiz answers are sent to the browser and graded client-side, so quiz results
   are not tamper-proof
   ([#74](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/74)).

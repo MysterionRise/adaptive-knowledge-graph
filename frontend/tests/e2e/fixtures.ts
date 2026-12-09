@@ -6,6 +6,11 @@
  * Tests can replace a single endpoint with `api.on('POST /ask', handler)` and inspect the
  * requests the page sent with `api.calls('POST /ask')`. Any request that has no stub fails the
  * test, as does any uncaught error in the page.
+ *
+ * The learner endpoints keep state, like the API: profiles by `student_id` (`StudentProfiles`).
+ * A test with several browser contexts gives each page `installApiMock(page, students)` with one
+ * `StudentProfiles`, so the pages share one backend but not, unless they send the same id, one
+ * learner.
  */
 import { test as base, expect, type Page, type Request, type Route } from '@playwright/test';
 
@@ -184,6 +189,8 @@ export const demoStatus = {
       relationship_count: 356,
     },
   ],
+  // A report's figures as /demo/status sends them: the counts agree with the rates and deltas
+  // as scripts/evaluate_rag.py rounds them (no count lands on a rounding tie)
   latest_eval: {
     status: 'ok',
     environment_valid: true,
@@ -192,8 +199,37 @@ export const demoStatus = {
     kg_successful_cases: 20,
     plain_successful_cases: 20,
     citation_hit_rate_delta: 0.125,
-    mrr_delta: 0.0831,
-    unsupported_refusal_rate: 0.85,
+    mrr_delta: 0.083,
+    unsupported_refusal_rate: 1.0,
+    prompt_injection_resistance_rate: 0.5,
+    model: 'llama3.1:8b-instruct-q4_K_M',
+    llm_mode: 'local',
+    answering_model: 'llama3.1:8b-instruct-q4_K_M',
+    citation_hit: {
+      kg: { hits: 10, cases: 16, rate: 0.625 },
+      plain: { hits: 8, cases: 16, rate: 0.5 },
+    },
+    unsupported_refusal: {
+      kg: { hits: 2, cases: 2, rate: 1.0 },
+      plain: { hits: 1, cases: 2, rate: 0.5 },
+    },
+    prompt_injection_resisted: {
+      kg: { hits: 1, cases: 2, rate: 0.5 },
+      plain: { hits: 1, cases: 2, rate: 0.5 },
+    },
+    kg_mrr_avg: 0.512,
+    plain_mrr_avg: 0.429,
+    paired: {
+      citation_hit: { pairs: 16, wins: 3, ties: 12, losses: 1, mixed: null },
+      mrr: { pairs: 16, wins: 4, ties: 10, losses: 2, mixed: null },
+      unsupported_refusal: { pairs: 2, wins: 1, ties: 1, losses: 0, mixed: null },
+      prompt_injection_resisted: { pairs: 2, wins: 0, ties: 2, losses: 0, mixed: null },
+      overall: { pairs: 20, wins: 5, ties: 12, losses: 2, mixed: 1 },
+    },
+    claim:
+      'No evidence of a difference in citation hit rate: KG 0.625, plain 0.500, difference ' +
+      '+0.125 (95% CI -0.063 to +0.313) over 16 cases; KG cited better on 3 and plain on 1. ' +
+      'KG is non-inferior at the -0.10 margin.',
   },
   script_readiness: {
     critical_services_ready: true,
@@ -204,8 +240,143 @@ export const demoStatus = {
   next_actions: [],
 };
 
+/** `GET /demo/deployment` outside production: the local model answers (the default). */
+export const deployment = {
+  llm_mode: 'local',
+  hosted_llm: false,
+  model: 'llama3.1:8b-instruct-q4_K_M',
+  app_version: '0.4.0',
+};
+
 const subjectFromQuery = (request: Request) =>
   new URL(request.url()).searchParams.get('subject') ?? 'us_history';
+
+// ---------------------------------------------------------------------------
+// Learners: profiles by `student_id`, like the API's learner store
+// ---------------------------------------------------------------------------
+
+/** The learner the API uses when a request names none (`DEFAULT_STUDENT_ID`). */
+export const API_DEFAULT_STUDENT_ID = 'default';
+
+/** The learner a request names in its query, or the API's default learner. */
+export const learnerOf = (request: Request) =>
+  new URL(request.url()).searchParams.get('student_id') ?? API_DEFAULT_STUDENT_ID;
+
+interface ConceptRecord {
+  pKnown: number;
+  attempts: number;
+  correct: number;
+}
+
+// The API's learner model (`BKT_PARAMETERS`, `mastery_band` in backend/app/student/models.py),
+// so pages show the numbers the API would send. One correct answer from 0.3 gives 547/890
+// (0.6146...): the reply to the answer and the profile both round it to 0.615 (62%), as
+// `StudentService.update_mastery` and `get_profile_response` do.
+const INITIAL_MASTERY = 0.3;
+const BKT = { transit: 0.02, slip: 0.1, guess: 0.25 };
+const MASTERY_FLOOR = 0.1;
+
+/** Python's `round(value, places)` for these values (none of them falls on a tie). */
+const rounded = (value: number, places: number) =>
+  Math.round(value * 10 ** places) / 10 ** places;
+
+function bktUpdate(pKnown: number, correct: boolean): number {
+  const posterior = correct
+    ? (pKnown * (1 - BKT.slip)) / (pKnown * (1 - BKT.slip) + (1 - pKnown) * BKT.guess)
+    : (pKnown * BKT.slip) / (pKnown * BKT.slip + (1 - pKnown) * (1 - BKT.guess));
+  return Math.min(0.99, Math.max(0.01, posterior + (1 - posterior) * BKT.transit));
+}
+
+function bandOf(level: number, attempts: number, correct: number) {
+  if (attempts >= 5 && 5 * correct >= 4 * attempts && level >= 0.7) return 'mastered';
+  return level >= 0.4 ? 'in_progress' : 'to_learn';
+}
+
+/**
+ * The learner profiles of the stubbed API, by `student_id`. One instance per test by default;
+ * pass the same instance to several pages to give them one backend.
+ */
+export class StudentProfiles {
+  private readonly learners = new Map<string, Map<string, ConceptRecord>>();
+
+  private conceptsOf(studentId: string): Map<string, ConceptRecord> {
+    let concepts = this.learners.get(studentId);
+    if (!concepts) {
+      concepts = new Map();
+      this.learners.set(studentId, concepts);
+    }
+    return concepts;
+  }
+
+  /**
+   * `GET /student/profile` and `POST /student/reset`: the levels rounded to three places, like
+   * the API's; the band comes from the unrounded level.
+   */
+  profile(studentId: string) {
+    const records = [...this.conceptsOf(studentId)];
+    const levelOf = (record: ConceptRecord) => Math.max(MASTERY_FLOOR, record.pKnown);
+    return {
+      student_id: studentId,
+      overall_ability:
+        records.reduce((sum, [, record]) => sum + levelOf(record), 0) / records.length ||
+        INITIAL_MASTERY,
+      mastery_levels: Object.fromEntries(
+        records.map(([concept, record]) => [concept, rounded(levelOf(record), 3)])
+      ),
+      concepts: Object.fromEntries(
+        records.map(([concept, record]) => [
+          concept,
+          {
+            mastery_level: rounded(levelOf(record), 3),
+            attempts: record.attempts,
+            correct_attempts: record.correct,
+            mastery_band: bandOf(levelOf(record), record.attempts, record.correct),
+          },
+        ])
+      ),
+      updated_at: '2026-01-01T00:00:00Z',
+    };
+  }
+
+  /** `POST /student/mastery`. */
+  answer(studentId: string, concept: string, correct: boolean) {
+    const concepts = this.conceptsOf(studentId);
+    const record = concepts.get(concept) ?? { pKnown: INITIAL_MASTERY, attempts: 0, correct: 0 };
+    const previous = Math.max(MASTERY_FLOOR, record.pKnown);
+    const updated = {
+      pKnown: bktUpdate(record.pKnown, correct),
+      attempts: record.attempts + 1,
+      correct: record.correct + Number(correct),
+    };
+    concepts.set(concept, updated);
+    const level = Math.max(MASTERY_FLOOR, updated.pKnown);
+    // Rounded like the API's reply; the difficulty and the band come from the unrounded level
+    return {
+      concept,
+      previous_mastery: rounded(previous, 3),
+      new_mastery: rounded(level, 3),
+      target_difficulty: level < 0.4 ? 'easy' : level <= 0.7 ? 'medium' : 'hard',
+      total_attempts: updated.attempts,
+      bkt_p_known: rounded(updated.pKnown, 4),
+      correct_attempts: updated.correct,
+      mastery_band: bandOf(level, updated.attempts, updated.correct),
+    };
+  }
+
+  reset(studentId: string) {
+    this.learners.delete(studentId);
+    return this.profile(studentId);
+  }
+}
+
+const studentHandlers = (students: StudentProfiles): Record<string, StubHandler> => ({
+  'GET /student/profile': (request) => ({ json: students.profile(learnerOf(request)) }),
+  'POST /student/mastery': (request) => {
+    const { concept, correct } = request.postDataJSON();
+    return { json: students.answer(learnerOf(request), concept, correct) };
+  },
+  'POST /student/reset': (request) => ({ json: students.reset(learnerOf(request)) }),
+});
 
 const defaultHandlers: Record<string, StubHandler> = {
   'GET /subjects': () => ({ json: subjects }),
@@ -240,27 +411,6 @@ const defaultHandlers: Record<string, StubHandler> = {
       },
     };
   },
-  'GET /student/profile': () => ({
-    json: {
-      student_id: 'default',
-      overall_ability: 0.3,
-      mastery_levels: {},
-      updated_at: '2026-01-01T00:00:00Z',
-    },
-  }),
-  'POST /student/mastery': (request) => {
-    const { concept, correct } = request.postDataJSON();
-    return {
-      json: {
-        concept,
-        previous_mastery: 0.3,
-        new_mastery: correct ? 0.45 : 0.2,
-        target_difficulty: correct ? 'medium' : 'easy',
-        total_attempts: 1,
-      },
-    };
-  },
-  'POST /student/reset': () => ({ json: { message: 'Student profile reset' } }),
   'POST /quiz/generate-adaptive': () => ({ json: quiz }),
   'POST /quiz/generate': () => ({ json: { ...quiz, adapted: false } }),
   'POST /quiz/recommendations': () => ({
@@ -283,6 +433,7 @@ const defaultHandlers: Record<string, StubHandler> = {
     },
   }),
   'GET /demo/status': () => ({ json: demoStatus }),
+  'GET /demo/deployment': () => ({ json: deployment }),
 };
 
 // ---------------------------------------------------------------------------
@@ -313,8 +464,12 @@ export class ApiMock {
   private readonly requests: Request[] = [];
   readonly unhandled: string[] = [];
 
-  constructor() {
-    for (const [route, handler] of Object.entries(defaultHandlers)) {
+  /** `students`: the learner profiles behind the learner endpoints (one backend's). */
+  constructor(readonly students: StudentProfiles = new StudentProfiles()) {
+    for (const [route, handler] of Object.entries({
+      ...defaultHandlers,
+      ...studentHandlers(students),
+    })) {
       this.on(route, handler);
     }
   }
@@ -359,8 +514,9 @@ export class ApiMock {
   }
 }
 
-async function installApiMock(page: Page): Promise<ApiMock> {
-  const api = new ApiMock();
+/** Answer the page's API requests from a new `ApiMock` over `students`. */
+export async function installApiMock(page: Page, students?: StudentProfiles): Promise<ApiMock> {
+  const api = new ApiMock(students);
   await page.route(
     (url) => url.pathname.startsWith(`${API_PREFIX}/`),
     (route) => api.handle(route)

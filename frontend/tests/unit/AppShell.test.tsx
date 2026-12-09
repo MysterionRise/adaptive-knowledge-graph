@@ -14,7 +14,15 @@ import AboutPage, { metadata as aboutMetadata } from '@/app/about/page';
 import ErrorPage from '@/app/error';
 import NotFound, { metadata as notFoundMetadata } from '@/app/not-found';
 import { Providers } from '@/components/Providers';
+import { apiClient } from '@/lib/api-client';
 import { useAppStore } from '@/lib/store';
+
+// The About page reads the deployment details (AboutPage.test.tsx covers them)
+jest.mock('@/lib/api-client', () => ({
+  apiClient: {
+    getDeployment: jest.fn(),
+  },
+}));
 
 describe('page titles', () => {
   it('uses the project name as the default title and template', () => {
@@ -29,7 +37,7 @@ describe('page titles', () => {
   it.each<[string, Metadata, string]>([
     ['graph', graphMetadata, 'Knowledge Graph'],
     ['chat', chatMetadata, 'AI Tutor'],
-    ['comparison', comparisonMetadata, 'KG-RAG vs Regular RAG'],
+    ['comparison', comparisonMetadata, 'KG Expansion On and Off'],
     ['assessment', assessmentMetadata, 'Adaptive Assessment'],
     ['demo status', demoStatusMetadata, 'Demo Status'],
     ['about', aboutMetadata, 'About'],
@@ -76,9 +84,11 @@ describe('not-found page', () => {
 });
 
 describe('about page', () => {
-  it('describes the project without compliance or hardware claims', () => {
+  it('describes the project without compliance or hardware claims', async () => {
+    (apiClient.getDeployment as jest.Mock).mockResolvedValue({ llm_mode: 'local', hosted_llm: false });
     const { container } = render(<AboutPage />);
 
+    expect(await screen.findByText('Answering model')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'About' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Local-First' })).toBeInTheDocument();
     const text = container.textContent ?? '';

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 // The page is a client component, so its metadata lives in this server layout.
 export const metadata: Metadata = {
-  title: 'KG-RAG vs Regular RAG',
+  title: 'KG Expansion On and Off',
   description: 'Compare answers with and without knowledge-graph query expansion.',
 };
 

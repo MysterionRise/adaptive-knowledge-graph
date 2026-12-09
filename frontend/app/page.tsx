@@ -4,7 +4,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiClient } from '@/lib/api-client';
 import { describeError } from '@/lib/api-errors';
-import { MASTERY_BAND_LABELS, MASTERY_BAND_STYLES, masteryBand } from '@/lib/mastery';
+import {
+  MASTERY_BAND_LABELS,
+  MASTERY_BAND_STYLES,
+  evidenceLabel,
+  masteryBand,
+} from '@/lib/mastery';
 import { useAppStore } from '@/lib/store';
 import { isSubjectAvailable } from '@/lib/subjects';
 import { useApiQuery } from '@/lib/useApiQuery';
@@ -48,7 +53,8 @@ export default function Home() {
 
   // Calculate overall progress from mastery map
   const masteryEntries = Object.values(masteryMap);
-  const bands = masteryEntries.map((m) => masteryBand(m.masteryLevel));
+  // The API's band: "mastered" needs enough answers, not only a high level
+  const bands = masteryEntries.map(masteryBand);
   const masteredCount = bands.filter((band) => band === 'mastered').length;
   const inProgressCount = bands.filter((band) => band === 'in_progress').length;
   const totalTracked = masteryEntries.length;
@@ -182,7 +188,7 @@ export default function Home() {
                 {/* Concept Progress List */}
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                   {Object.entries(masteryMap).slice(0, 6).map(([name, data]) => {
-                    const bandStyles = MASTERY_BAND_STYLES[masteryBand(data.masteryLevel)];
+                    const bandStyles = MASTERY_BAND_STYLES[masteryBand(data)];
                     return (
                       <Link
                         key={name}
@@ -201,6 +207,7 @@ export default function Home() {
                             style={{ width: `${data.masteryLevel * 100}%` }}
                           />
                         </div>
+                        <p className="mt-1.5 text-xs text-gray-500">{evidenceLabel(data)}</p>
                       </Link>
                     );
                   })}

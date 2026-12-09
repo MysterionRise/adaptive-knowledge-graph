@@ -46,3 +46,5 @@ else
 fi
 
 echo "Demo learner state reset."
+echo "The web interface keeps a learner per browser (#350); to start it fresh, use"
+echo "Reset Profile (Demo) on the Assessment page or a private window."

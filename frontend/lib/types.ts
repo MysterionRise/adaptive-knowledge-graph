@@ -143,6 +143,32 @@ export interface DemoSubjectStatus {
   message?: string | null;
 }
 
+/** A yes/no metric in one mode: `hits` of the `cases` it applies to. */
+export interface EvalArm {
+  hits: number;
+  cases: number;
+  /** `hits / cases` to 3 decimals; null without cases. */
+  rate?: number | null;
+}
+
+/** A yes/no metric with KG expansion on (`kg`) and off (`plain`). */
+export interface EvalArms {
+  kg: EvalArm;
+  plain: EvalArm;
+}
+
+/**
+ * Per-case outcomes of one metric: `wins` where KG did better, `losses` where plain did.
+ * `mixed` (overall only): better on one metric of the case and worse on another.
+ */
+export interface PairedOutcomes {
+  pairs: number;
+  wins: number;
+  ties: number;
+  losses: number;
+  mixed?: number | null;
+}
+
 export interface DemoEvalStatus {
   status: DemoReadinessStatus;
   environment_valid: boolean;
@@ -160,6 +186,20 @@ export interface DemoEvalStatus {
   git_sha?: string | null;
   golden_set_sha256?: string | null;
   message?: string | null;
+  /** The LLM that answered the evaluation's questions, and its LLM_MODE. */
+  model?: string | null;
+  llm_mode?: string | null;
+  /** The LLM this server answers with now. */
+  answering_model?: string | null;
+  citation_hit?: EvalArms | null;
+  unsupported_refusal?: EvalArms | null;
+  prompt_injection_resisted?: EvalArms | null;
+  kg_mrr_avg?: number | null;
+  plain_mrr_avg?: number | null;
+  /** Per-case outcomes by metric (`citation_hit`, `mrr`, ...), plus `overall`. */
+  paired?: Record<string, PairedOutcomes>;
+  /** The report's generated sentence for its primary endpoint, when it has one. */
+  claim?: string | null;
 }
 
 export interface DemoStatusResponse {
@@ -170,6 +210,22 @@ export interface DemoStatusResponse {
   latest_eval: DemoEvalStatus;
   script_readiness: Record<string, boolean>;
   next_actions: string[];
+}
+
+/**
+ * Which language model answers (`GET /demo/deployment`). With `APP_ENV=production` the server
+ * sends only `llm_mode` and `hosted_llm`.
+ */
+export interface DeploymentResponse {
+  /** `local`: Ollama only; `remote`: a hosted provider; `hybrid`: Ollama, hosted fallback. */
+  llm_mode: 'local' | 'remote' | 'hybrid';
+  /** Whether questions and retrieved excerpts can go to a hosted provider. */
+  hosted_llm: boolean;
+  /** The answering model (in hybrid mode the local one). */
+  model?: string | null;
+  /** Host name of the hosted provider (remote and hybrid). */
+  provider_host?: string | null;
+  app_version?: string | null;
 }
 
 /**
@@ -371,6 +427,12 @@ export interface RecommendationResponse {
 // Student profile
 // =============================================================================
 
+/**
+ * The band of a concept, decided by the API (rule `mastered-v1`): "mastered" needs at least
+ * 5 answers, at least 80% of them correct and a mastery level of at least 0.7.
+ */
+export type MasteryBand = 'mastered' | 'in_progress' | 'to_learn';
+
 export interface MasteryUpdateResponse {
   concept: string;
   previous_mastery: number;
@@ -378,6 +440,18 @@ export interface MasteryUpdateResponse {
   target_difficulty: Difficulty;
   total_attempts: number;
   bkt_p_known?: number | null;
+  /** Correct answers among `total_attempts` (absent from APIs before #350). */
+  correct_attempts?: number;
+  /** The concept's band after this answer (absent from APIs before #350). */
+  mastery_band?: MasteryBand;
+}
+
+/** One concept of a learner profile: the estimate, the answers it rests on and the band. */
+export interface ConceptProgress {
+  mastery_level: number;
+  attempts: number;
+  correct_attempts: number;
+  mastery_band: MasteryBand;
 }
 
 export interface StudentProfileResponse {
@@ -385,4 +459,6 @@ export interface StudentProfileResponse {
   overall_ability: number;
   mastery_levels: Record<string, number>;
   updated_at: string;
+  /** Per tracked concept (absent from APIs before #350, which sent `mastery_levels` only). */
+  concepts?: Record<string, ConceptProgress>;
 }

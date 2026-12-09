@@ -1207,6 +1207,69 @@ def test_the_tracked_failure_is_not_a_scripted_question():
     assert REVOLUTION_CAUSES not in QUESTIONS_FILE.read_text(encoding="utf-8")
 
 
+FOLLOW_UP = re.compile(r"\bfollow[- ]?ups?\b", re.IGNORECASE)
+BLANK_LINE = re.compile(r"\n[ \t]*\n")
+
+
+def _around_chat_questions(text: str) -> str:
+    """
+    The blocks of `text` (split at blank lines) that hold a scripted chat question, each with
+    the block before and the block after it: the line that introduces a ```text question, the
+    question, and what the script says next. Empty when `text` quotes no scripted question.
+    """
+    blocks = [" ".join(block.split()) for block in BLANK_LINE.split(text)]
+    hits = [i for i, block in enumerate(blocks) if STAMP_ACT in block or TEA_PARTY in block]
+    kept = sorted({j for i in hits for j in (i - 1, i, i + 1) if 0 <= j < len(blocks)})
+    return "\n\n".join(blocks[j] for j in kept)
+
+
+def _chat_scripts() -> dict[str, str]:
+    """
+    The passages around the scripted chat questions in the demo documents and the questions
+    file, by file name. A file that quotes no scripted question is left out.
+    """
+    passages = {
+        path.name: _around_chat_questions(path.read_text(encoding="utf-8"))
+        for path in [*sorted(DEMO_DOCS.glob("*.md")), QUESTIONS_FILE]
+    }
+    return {name: passage for name, passage in passages.items() if passage}
+
+
+def test_the_chat_scripts_call_no_question_a_follow_up():
+    """
+    #356: the chat answers each question on its own; earlier messages are not sent.
+
+    The scripts called the Tea Party question "a follow-up", which invites a presenter to ask
+    one that leans on the earlier answer, and the tutor answers it without that answer. They
+    call it a second question from the same chapter.
+
+    The rule reads only the passages around the scripted questions, so "follow-up" in another
+    sense elsewhere in a document (CLIENT_LEAVE_BEHIND.md's follow-up conversation with the
+    client) does not break it.
+    """
+    scripts = _chat_scripts()
+
+    assert {"CLIENT_DEMO_30MIN.md", "DEMO_PLAYBOOK.md", QUESTIONS_FILE.name} <= set(scripts)
+    assert [name for name, passage in scripts.items() if FOLLOW_UP.search(passage)] == []
+
+
+def test_the_follow_up_rule_reads_the_blocks_next_to_a_question():
+    """The scope of the rule above: the question's block and its neighbours, nothing further."""
+    blocks = [
+        "A follow-up conversation would pick one content slice.",
+        "Ask:",
+        f"```text\n{TEA_PARTY}\n```",
+        "Show the sources.",
+        "Book a follow-up call.",
+    ]
+
+    assert not FOLLOW_UP.search(_around_chat_questions("\n\n".join(blocks)))
+    for neighbour in (1, 3):
+        changed = [*blocks]
+        changed[neighbour] = "A follow-up from the same chapter:"
+        assert FOLLOW_UP.search(_around_chat_questions("\n\n".join(changed)))
+
+
 def test_the_gate_runs_the_content_check():
     gate = GATE.read_text(encoding="utf-8")
 

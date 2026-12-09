@@ -50,11 +50,12 @@ chat:
         - "riot"
         - "riots"
 
-  # The follow-up in CLIENT_DEMO_30MIN.md and DEMO_PLAYBOOK.md, and a chat starter. Every
-  # committed KG answer to it (docs/evals/history) names the Tea Act and one of the `any_of`
-  # terms, and every committed KG run cites this section among its five sources (top_k 5, as
-  # the gate asks). Replayed at top_k 3, the one committed retrieval trace of this question
-  # drops it (see the tests).
+  # The second question in CLIENT_DEMO_30MIN.md and DEMO_PLAYBOOK.md, from the same chapter
+  # but complete on its own (the chat sends no earlier messages, #356), and a chat starter.
+  # Every committed KG answer to it (docs/evals/history) names the Tea Act and one of the
+  # `any_of` terms, and every committed KG run cites this section among its five sources
+  # (top_k 5, as the gate asks). Replayed at top_k 3, the one committed retrieval trace of
+  # this question drops it (see the tests).
   - question: "Why did colonists protest with the Boston Tea Party?"
     expected_terms:
       all_of: ["Tea Act"]

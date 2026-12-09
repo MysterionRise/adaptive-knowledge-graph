@@ -21,7 +21,7 @@ FastAPI (all routes under /api/v1 except health)
   - /graph/*, /concepts/* and /learning-path/*
   - /retrieve (retrieval only, for evaluations)
   - /subjects/*
-  - /demo/status and /demo/provenance
+  - /demo/status, /demo/deployment and /demo/provenance
   - /health, /health/ready and /health/live
 
 Data and model services
@@ -166,7 +166,10 @@ is configured.
 Other hardening in place:
 
 - The local Compose stack binds service ports to `127.0.0.1`.
-- `/health/ready` returns `503` when Neo4j or OpenSearch is unavailable.
+- `/health/ready` returns `503` when Neo4j or OpenSearch is unavailable and,
+  with `LLM_MODE=remote`, when the hosted model cannot answer (no key or model
+  set, or the provider rejects them). It checks the hosted model with a small
+  request, kept for five minutes (one minute after a failure).
 - Error details stay in the logs: `/health/ready` reports fixed per-service
   messages such as "Neo4j unavailable", other errors are redacted before they
   are returned, and validation errors do not echo the request input.

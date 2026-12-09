@@ -3,8 +3,9 @@
 Audience: education publishers, institutional leaders and technical
 evaluators.
 
-Scope: a local OpenStax demo of a pilot prototype. It is not production
-certification infrastructure, and the script says so.
+Scope: an OpenStax demo of a pilot prototype, with the local model by default
+or a hosted one (see [Model](#model)). It is not production certification
+infrastructure, and the script says so.
 
 ## Before the demo
 
@@ -54,15 +55,22 @@ are rehearsed:
   `OPENROUTER_BASE_URL` pointing at an OpenAI-compatible endpoint, plus
   `OPENROUTER_MODEL` and `OPENROUTER_API_KEY`. Questions and retrieved excerpts
   go to that provider. `/demo-status` names the model that answers, and so
-  should you. For Claude 5.x through Anthropic, use
+  should you. It also sends the model a small test request, so a rejected key
+  or an unknown model shows there as not ready before the first question. For
+  Claude 5.x through Anthropic, use
   `OPENROUTER_BASE_URL=https://api.anthropic.com/v1` and
   `OPENROUTER_SEND_TEMPERATURE=false`; those models reject any temperature
   other than their default.
 
 Switching is one edit to `.env` and an API restart (about ten seconds).
-Retrieval, the graph, the quizzes and the evaluation evidence are the same in
-both. The evaluation report itself is always produced in local mode: the gate
-requires the local model digest, so run `make demo-eval` before switching.
+Retrieval and the graph are the same in both; the answers and the quizzes come
+from the model in use. The evaluation report is always produced in local mode
+(the gate requires the local model digest), so run `make demo-eval` before
+switching. Its citation hit rate and MRR measure retrieval, which is the same
+in both; its refusal and prompt-injection rates describe the local model's
+answers, not the hosted model's. In hosted mode, the Latest Evaluation card on
+`/demo-status` warns that the evaluated model is not the one answering: quote
+the results as the local model's.
 
 ## Script
 
@@ -75,6 +83,12 @@ Say:
 > relationships, adaptive practice, and quality metrics they can review.
 
 Show the home page and `/demo-status`.
+
+With a hosted model (`LLM_MODE=remote`, or `hybrid` with a hosted fallback),
+do not call the demo local. Name the model and the provider that
+`/demo-status` shows, and say that the questions, the quiz topics and the
+retrieved textbook excerpts go to that provider (in hybrid mode, when the
+local model fails), while the learner profiles stay on this machine.
 
 ### 3–8 min: Architecture
 
@@ -101,12 +115,16 @@ Ask:
 What was the Stamp Act and how did it lead to colonial resistance?
 ```
 
-Then, if time allows, a follow-up from the same chapter (a good moment to
+Then, if time allows, a second question from the same chapter (a good moment to
 show the sources):
 
 ```text
 Why did colonists protest with the Boston Tea Party?
 ```
+
+The chat answers each question on its own and says so under the question box:
+earlier messages are not sent. If the audience asks for more on an answer, type
+a complete question that names the topic.
 
 Show:
 
@@ -173,7 +191,7 @@ Talking points:
   paired win, tie and loss counts from `docs/evals/latest.md`, not a headline
   difference. When the sign test does not support a difference (as on the
   October 2026 run), say so: the harness exists to show exactly that
-- refusal rate on unsupported questions
+- refusal rate on unsupported questions (in hosted mode, the local model's)
 - clear limitations
 
 ### 28–30 min: Pilot options

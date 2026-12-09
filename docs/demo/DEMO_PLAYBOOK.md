@@ -50,12 +50,27 @@ Open:
 
 ### 0–3 min: What it is
 
-Say:
+With the local model (`LLM_MODE=local`, the default), say:
 
 > This is a local KG-RAG prototype over OpenStax textbooks. The interesting
 > parts are graph-aware retrieval, a local-first LLM that can be swapped for a
 > hosted one by configuration, streaming UX, generated quizzes with a mastery
 > estimate, live readiness checks and clearly stated production boundaries.
+
+With a hosted model (`LLM_MODE=remote`), say instead, with the model and the
+provider that `/demo-status` names:
+
+> This is a KG-RAG prototype over OpenStax textbooks. Today the answers come
+> from [model] via [provider], which receives the questions and the retrieved
+> excerpts; by default the LLM runs locally. The interesting parts are
+> graph-aware retrieval, the swappable LLM, streaming UX, generated quizzes
+> with a mastery estimate, live readiness checks and clearly stated production
+> boundaries.
+
+With the local model and a hosted fallback (`LLM_MODE=hybrid`), say the hosted
+line, with its second sentence as "Today a local model answers, with [model]
+via [provider] as the fallback, which receives the questions and the retrieved
+excerpts when the local model fails."
 
 Show:
 
@@ -106,10 +121,11 @@ Ask:
 What was the Stamp Act and how did it lead to colonial resistance?
 ```
 
-(A follow-up from the same chapter, "Why did colonists protest with the Boston
-Tea Party?", also gets a cited answer. Do not ask a broad question about the
-causes of the American Revolution: retrieval misses the 1763-1774 passages
-today and the answer is hedged
+(A second question from the same chapter, "Why did colonists protest with the
+Boston Tea Party?", also gets a cited answer. The chat answers each question on
+its own, without the earlier messages, so every question names its topic. Do not
+ask a broad question about the causes of the American Revolution: retrieval
+misses the 1763-1774 passages today and the answer is hedged
 ([#340](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/340)).)
 
 Show:

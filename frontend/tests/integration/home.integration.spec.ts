@@ -35,8 +35,9 @@ test.describe('Home Page — Integration', () => {
     expect(Number(connectionsText?.replace(/,/g, ''))).toBeGreaterThan(0);
   });
 
-  test('should show learning journey CTA after profile reset', async ({ page }) => {
-    // After globalSetup resets the profile, there should be no mastery data
+  test('should show learning journey CTA to a new learner', async ({ page }) => {
+    // A new browser context has a learner of its own (#350), so it starts with no progress.
+    // (globalSetup resets the API's "default" learner, which the interface does not use.)
     await expect(page.getByText('Start Your Learning Journey')).toBeVisible({
       timeout: DATA_TIMEOUT,
     });

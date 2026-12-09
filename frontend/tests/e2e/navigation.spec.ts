@@ -1,10 +1,10 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, expectNoSidewaysScroll, subjects } from './fixtures';
+import { test, expect, expectNoSidewaysScroll, deployment, subjects } from './fixtures';
 
 const pages = [
   { link: 'Graph', url: '/graph', heading: 'Knowledge Graph Visualization' },
   { link: 'AI Tutor', url: '/chat', heading: 'AI Tutor Chat' },
-  { link: 'Compare', url: '/comparison', heading: 'KG-RAG vs Regular RAG Comparison' },
+  { link: 'Compare', url: '/comparison', heading: 'KG Expansion On and Off' },
   { link: 'Assessment', url: '/assessment', heading: 'Adaptive Assessment Engine' },
   { link: 'Demo Status', url: '/demo-status', heading: 'Demo Status' },
   { link: 'About', url: '/about', heading: 'About' },
@@ -60,6 +60,30 @@ test.describe('Navigation', () => {
     await expect(page).toHaveTitle('About | Adaptive Knowledge Graph');
     await expect(page.getByRole('main')).not.toContainText(/FERPA|GDPR|RTX|WebSocket/);
     await expect(page.getByText(/server-sent events for streamed answers/)).toBeVisible();
+    const thisDeployment = page.getByRole('region', { name: 'This Deployment' });
+    await expect(thisDeployment).toContainText(`${deployment.model}, a local model run by Ollama`);
+    await expect(thisDeployment).toContainText(`App version${deployment.app_version}`);
+  });
+
+  test('names the hosted model on the About page', async ({ page, api }) => {
+    api.on('GET /demo/deployment', {
+      json: {
+        llm_mode: 'remote',
+        hosted_llm: true,
+        model: 'vendor/hosted-model-x',
+        provider_host: 'llm.example.test',
+        app_version: '0.4.0',
+      },
+    });
+
+    await page.goto('/about');
+
+    const thisDeployment = page.getByRole('region', { name: 'This Deployment' });
+    await expect(thisDeployment).toContainText(
+      'vendor/hosted-model-x, a hosted model via llm.example.test'
+    );
+    await expect(thisDeployment).toContainText('sent to the hosted provider (llm.example.test)');
+    await expect(thisDeployment).not.toContainText(/\blocal\b/i);
   });
 });
 

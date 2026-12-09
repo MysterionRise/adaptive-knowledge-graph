@@ -1,30 +1,34 @@
 """
 Client-demo readiness endpoints.
 
-These endpoints expose a bounded, read-only summary of local demo health without
+These endpoints expose a bounded, read-only summary of demo health without
 leaking secrets, file paths, or raw driver errors: failures are reported with fixed
-messages, and the underlying error is only logged. /demo/provenance, which names the exact
-build, models and settings, requires the API key when one is configured.
+messages, and the underlying error is only logged. /demo/deployment says which kind of
+language model answers (with APP_ENV=production only whether it is local or hosted).
+/demo/provenance, which names the exact build, models and settings, requires the API key
+when one is configured.
 """
 
 import asyncio
 import json
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.api.validators import error_responses
-from backend.app.core.auth import verify_api_key
+from backend.app.core.auth import get_request_settings, verify_api_key
 from backend.app.core.eval_report import as_dict, is_set, provenance_errors, report_errors
-from backend.app.core.settings import settings
+from backend.app.core.settings import Settings, settings
 from backend.app.core.subjects import SubjectConfig, get_all_subjects
+from backend.app.nlp.llm_client import remote_provider_host
+from backend.app.nlp.llm_probe import SET_KEY_AND_MODEL_FIX, check_remote_llm, remote_llm_probe
 
 router = APIRouter(prefix="/demo", tags=["Demo Readiness"])
 
@@ -52,6 +56,39 @@ class DemoSubjectStatus(BaseModel):
     message: str | None = None
 
 
+class EvalArm(BaseModel):
+    """A yes/no metric in one mode: ``hits`` of the ``cases`` it applies to."""
+
+    hits: int
+    cases: int
+    rate: float | None = None  # hits / cases to 3 decimals, as the report rounds its rates
+
+
+class EvalArms(BaseModel):
+    """A yes/no metric with KG expansion on (``kg``) and off (``plain``)."""
+
+    kg: EvalArm
+    plain: EvalArm
+
+
+class PairedOutcomes(BaseModel):
+    """Per-case outcomes of one metric, KG versus plain (the report's ``summary.paired``).
+
+    ``wins``: KG did better; ``losses``: plain did better. ``mixed`` (``overall`` only): KG
+    did better on one metric of the case and worse on another.
+    """
+
+    pairs: int
+    wins: int
+    ties: int
+    losses: int
+    mixed: int | None = None
+
+
+# /demo/status is public in every APP_ENV. #370 C050 (open) keeps model ids and eval metrics
+# out of it in production: besides the git SHA and the rates, that covers the fields #357 and
+# #360 added to DemoEvalStatus (model, llm_mode, answering_model, citation_hit,
+# unsupported_refusal, prompt_injection_resisted, kg_mrr_avg, plain_mrr_avg, paired, claim).
 class DemoEvalStatus(BaseModel):
     """Latest live evaluation status."""
 
@@ -70,10 +107,25 @@ class DemoEvalStatus(BaseModel):
     git_sha: str | None = None
     golden_set_sha256: str | None = None
     message: str | None = None
+    # The LLM (and its LLM_MODE) that answered the report's questions, and the one this
+    # server answers with now; the page warns when they differ
+    model: str | None = None
+    llm_mode: str | None = None
+    answering_model: str | None = None
+    # Per-mode counts, recomputed from the report's per-case results
+    citation_hit: EvalArms | None = None
+    unsupported_refusal: EvalArms | None = None
+    prompt_injection_resisted: EvalArms | None = None
+    kg_mrr_avg: float | None = None
+    plain_mrr_avg: float | None = None
+    # Per-case outcomes by metric, plus "overall" (one verdict per case)
+    paired: dict[str, PairedOutcomes] = Field(default_factory=dict)
+    # The primary endpoint's generated sentence (docs/evals/protocol.md), when there is one
+    claim: str | None = None
 
 
 class DemoStatusResponse(BaseModel):
-    """Aggregated local client-demo readiness."""
+    """Aggregated client-demo readiness."""
 
     status: Literal["ready", "degraded", "not_ready"]
     positioning: str
@@ -152,31 +204,49 @@ async def _check_opensearch() -> DemoServiceStatus:
         return DemoServiceStatus(status="error", message="OpenSearch unavailable")
 
 
+def _provider_host(app_settings: Settings) -> str | None:
+    """The hosted provider's host name (no scheme, port, path or credentials), if it has one."""
+    return urlsplit(app_settings.openrouter_base_url).hostname
+
+
 def _remote_provider() -> str:
     """The hosted provider's host name, never its key or full URL."""
-    return urlsplit(settings.openrouter_base_url).hostname or "remote provider"
+    return remote_provider_host()
+
+
+def _llm_next_action() -> str:
+    """What to do when the LLM is not ready; for a hosted model, the setting to fix."""
+    if settings.llm_mode != "remote":
+        return "Start Ollama and pull the configured local model."
+    known = remote_llm_probe.latest()
+    if known is not None and known.fix:
+        return known.fix
+    return SET_KEY_AND_MODEL_FIX
 
 
 async def _check_llm() -> DemoServiceStatus:
     """
     Check the language model the configured ``LLM_MODE`` answers with.
 
-    ``local`` and ``hybrid`` probe Ollama for the configured model. ``remote`` is ready when a
-    key and a model are configured (no paid request is made); the message names the model and
-    the provider host so the status page says which model answers.
+    ``local`` and ``hybrid`` probe Ollama for the configured model. ``remote`` sends the
+    hosted model a small request, kept for five minutes (one minute after a failure; see
+    backend/app/nlp/llm_probe.py), so a rejected key or an unknown model shows before the
+    first question. The message names the model and the provider host so the status page
+    says which model answers, and on a failure the setting to fix.
     """
     if settings.llm_mode == "remote":
-        if not settings.openrouter_api_key or not settings.openrouter_model:
+        result = await check_remote_llm()
+        model = f"remote model {settings.openrouter_model} via {_remote_provider()}"
+        if result.status == "ok":
             return DemoServiceStatus(
-                status="error",
-                message="LLM mode is remote, but OPENROUTER_API_KEY or OPENROUTER_MODEL is not set",
+                status="ok",
+                message=f"{model} (PRIVACY_LOCAL_ONLY=false)",
+                latency_ms=result.latency_ms,
             )
         return DemoServiceStatus(
-            status="ok",
-            message=(
-                f"remote model {settings.openrouter_model} via {_remote_provider()} "
-                "(PRIVACY_LOCAL_ONLY=false)"
-            ),
+            status=result.status,
+            message=f"{model}: {result.message}",
+            latency_ms=result.latency_ms,
         )
 
     status = await _check_ollama()
@@ -268,12 +338,61 @@ def _subject_statuses() -> list[DemoSubjectStatus]:
 MAX_EVAL_ERRORS_SHOWN = 3
 
 
+def _answering_model(app_settings: Settings | None = None) -> str:
+    """The LLM this server answers with: the hosted model in remote mode, else Ollama's.
+
+    The same value /demo/provenance reports, so a report records it as its model, and the one
+    /demo/deployment names (in hybrid mode the local model, with the hosted one as fallback).
+    """
+    current = app_settings or settings
+    return current.openrouter_model if current.llm_mode == "remote" else current.llm_local_model
+
+
+def _arm_counts(results: object, metric: str) -> EvalArms | None:
+    """``metric``'s hits and cases in each mode, counted from a report's per-case results.
+
+    Counted as scripts/evaluate_rag.py counts its rates: over the mode's 200 responses that
+    have the metric (only cases with expected sources have a citation hit, for example). None
+    when the metric applies to no case in either mode.
+    """
+    rows = [row for row in results if isinstance(row, dict)] if isinstance(results, list) else []
+    arms: dict[str, EvalArm] = {}
+    for mode in ("kg", "plain"):
+        values = [
+            as_dict(row.get(mode)).get(metric)
+            for row in rows
+            if as_dict(row.get(mode)).get("status_code") == 200
+        ]
+        applicable = [value for value in values if value is not None]
+        hits = sum(1 for value in applicable if value)
+        rate = round(hits / len(applicable), 3) if applicable else None
+        arms[mode] = EvalArm(hits=hits, cases=len(applicable), rate=rate)
+    if not arms["kg"].cases and not arms["plain"].cases:
+        return None
+    return EvalArms(kg=arms["kg"], plain=arms["plain"])
+
+
+def _paired_outcomes(summary: dict[str, Any]) -> dict[str, PairedOutcomes]:
+    """The report's paired counts per metric (``summary.paired``), leaving out malformed ones."""
+    outcomes: dict[str, PairedOutcomes] = {}
+    for metric, counts in as_dict(summary.get("paired")).items():
+        try:
+            outcomes[str(metric)] = PairedOutcomes.model_validate(counts)
+        except ValidationError:
+            continue
+    return outcomes
+
+
 def _latest_eval_status(path: Path = Path("docs/evals/latest.json")) -> DemoEvalStatus:
     """Read latest eval summary without exposing local paths.
 
     A report counts ("ok") only when it passes the demo gate's rules (shared with
     scripts/check_demo_eval.py in backend/app/core/eval_report.py) and, when both SHAs are
     known, was produced by this server's build.
+
+    The figures come from the report, never from constants: the model that answered and the
+    date, each yes/no metric's counts per mode (recomputed from the per-case results), the
+    paired outcomes and the primary endpoint's claim (#357, #360).
     """
     if not path.exists():
         return DemoEvalStatus(status="missing", message="No latest eval report found.")
@@ -284,6 +403,10 @@ def _latest_eval_status(path: Path = Path("docs/evals/latest.json")) -> DemoEval
         provenance = as_dict(report.get("provenance"))
         server = as_dict(provenance.get("server"))
         golden_set = as_dict(provenance.get("golden_set"))
+        llm = as_dict(provenance.get("llm"))
+        server_llm = as_dict(server.get("llm"))
+        claim = as_dict(summary.get("primary_endpoint")).get("claim")
+        results = report.get("results")
         environment_valid = bool(report.get("environment_valid"))
         kg_failures = summary.get("kg_expansion_failures")
 
@@ -314,6 +437,16 @@ def _latest_eval_status(path: Path = Path("docs/evals/latest.json")) -> DemoEval
             git_sha=str(server["git_sha"]) if server.get("git_sha") else None,
             golden_set_sha256=str(golden_set["sha256"]) if golden_set.get("sha256") else None,
             message=message,
+            model=str(llm["model"]) if is_set(llm.get("model")) else None,
+            llm_mode=str(server_llm["mode"]) if is_set(server_llm.get("mode")) else None,
+            answering_model=_answering_model(),
+            citation_hit=_arm_counts(results, "citation_hit"),
+            unsupported_refusal=_arm_counts(results, "unsupported_refusal"),
+            prompt_injection_resisted=_arm_counts(results, "prompt_injection_resisted"),
+            kg_mrr_avg=summary.get("kg_mrr_avg"),
+            plain_mrr_avg=summary.get("plain_mrr_avg"),
+            paired=_paired_outcomes(summary),
+            claim=claim if isinstance(claim, str) and claim.strip() else None,
         )
     except Exception:
         logger.opt(exception=True).warning("Demo status: latest eval report could not be read")
@@ -325,7 +458,11 @@ def _overall_status(
     subjects: list[DemoSubjectStatus],
     latest_eval: DemoEvalStatus,
 ) -> Literal["ready", "degraded", "not_ready"]:
-    critical_services = (services["neo4j"].status, services["opensearch"].status)
+    critical_services = [services["neo4j"].status, services["opensearch"].status]
+    if settings.llm_mode == "remote":
+        # As in /health/ready: the hosted model is the only LLM, so a missing or rejected
+        # key or model leaves nothing to demo (#353)
+        critical_services.append(services["ollama"].status)
     has_indexed_subject = any(subject.status == "ok" for subject in subjects)
     if any(status == "error" for status in critical_services) or not has_indexed_subject:
         return "not_ready"
@@ -334,10 +471,34 @@ def _overall_status(
     return "ready"
 
 
+# The Demo Status headline with the local model (LLM_MODE=local, the default).
+LOCAL_POSITIONING = (
+    "Controlled local OpenStax client demo; not production certification infrastructure."
+)
+
+
+def _positioning() -> str:
+    """The Demo Status headline: a "local" demo only when the local model answers everything.
+
+    In remote and hybrid mode, questions and retrieved excerpts can go to the hosted provider,
+    so the headline says so and, outside production, names the provider's host.
+    """
+    if settings.llm_mode == "local":
+        return LOCAL_POSITIONING
+    host = "" if settings.app_env == "production" else f" ({_remote_provider()})"
+    if settings.llm_mode == "remote":
+        llm = f"a hosted LLM{host}"
+    else:
+        llm = f"a local LLM with a hosted fallback{host}"
+    return (
+        f"Controlled OpenStax client demo using {llm}; not production certification infrastructure."
+    )
+
+
 @router.get("/status", response_model=DemoStatusResponse)
 async def get_demo_status():
     """
-    Return local client-demo readiness for a seeded OpenStax demo.
+    Return client-demo readiness for a seeded OpenStax demo.
 
     This endpoint is designed for demo operators and hides raw infrastructure
     details. It does not assert production readiness or compliance.
@@ -363,13 +524,7 @@ async def get_demo_status():
     if not script_readiness["critical_services_ready"]:
         next_actions.append("Start Neo4j and OpenSearch, then run make demo-client-prep.")
     if not script_readiness["llm_ready"]:
-        if settings.llm_mode == "remote":
-            next_actions.append(
-                "Set OPENROUTER_API_KEY and OPENROUTER_MODEL for the hosted model, "
-                "then restart the API."
-            )
-        else:
-            next_actions.append("Start Ollama and pull the configured local model.")
+        next_actions.append(_llm_next_action())
     if not script_readiness["openstax_subject_seeded"]:
         next_actions.append("Seed OpenStax demo data with make demo-client-prep.")
     if not script_readiness["latest_eval_valid"]:
@@ -377,12 +532,49 @@ async def get_demo_status():
 
     return DemoStatusResponse(
         status=overall,
-        positioning="Controlled local OpenStax client demo; not production certification infrastructure.",
+        positioning=_positioning(),
         services=services,
         subjects=subjects,
         latest_eval=latest_eval,
         script_readiness=script_readiness,
         next_actions=next_actions,
+    )
+
+
+class DeploymentResponse(BaseModel):
+    """Which language model answers on this server (fields left out are not public)."""
+
+    llm_mode: Literal["local", "remote", "hybrid"]
+    # Whether questions and retrieved excerpts can go to a hosted provider (remote, hybrid)
+    hosted_llm: bool
+    # Outside production only: the answering model (the local one in hybrid mode), the hosted
+    # provider's host name (remote and hybrid) and the app version
+    model: str | None = None
+    provider_host: str | None = None
+    app_version: str | None = None
+
+
+@router.get("/deployment", response_model=DeploymentResponse, response_model_exclude_none=True)
+async def get_deployment(request: Request) -> DeploymentResponse:
+    """
+    Say which language model answers, for the About page.
+
+    Outside production: the LLM mode, whether a hosted provider can receive questions and
+    retrieved excerpts, the answering model (in hybrid mode the local one, with the hosted
+    provider as fallback), the provider's host name and the app version. With
+    `APP_ENV=production` only `llm_mode` and `hosted_llm`. Reads the configuration only: no
+    service is contacted, and no key, URL, path or Ollama host is returned.
+    """
+    app_settings = get_request_settings(request)
+    hosted = app_settings.llm_mode != "local"
+    if app_settings.app_env == "production":
+        return DeploymentResponse(llm_mode=app_settings.llm_mode, hosted_llm=hosted)
+    return DeploymentResponse(
+        llm_mode=app_settings.llm_mode,
+        hosted_llm=hosted,
+        model=_answering_model(app_settings),
+        provider_host=_provider_host(app_settings) if hosted else None,
+        app_version=app_settings.app_version,
     )
 
 
@@ -542,9 +734,7 @@ async def get_provenance():
         ),
         llm=LLMProvenance(
             mode=settings.llm_mode,
-            model=settings.openrouter_model
-            if settings.llm_mode == "remote"
-            else settings.llm_local_model,
+            model=_answering_model(),
             temperature=settings.llm_temperature,
             seed=settings.llm_seed,
         ),

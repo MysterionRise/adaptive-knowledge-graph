@@ -15,7 +15,15 @@ import {
 } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
 import { describeError } from '@/lib/api-errors';
-import type { DemoReadinessStatus, DemoStatusResponse, DemoSubjectStatus } from '@/lib/types';
+import type {
+  DemoEvalStatus,
+  DemoReadinessStatus,
+  DemoStatusResponse,
+  DemoSubjectStatus,
+  EvalArm,
+  EvalArms,
+  PairedOutcomes,
+} from '@/lib/types';
 import { useApiQuery } from '@/lib/useApiQuery';
 import ErrorMessage from '@/components/ErrorMessage';
 import PageHeader from '@/components/PageHeader';
@@ -41,11 +49,12 @@ const serviceLabels: Record<string, string> = {
   ollama: 'Language model',
 };
 
-// Checks of `script_readiness`; `local_llm_ready` is the name older servers send for `llm_ready`
+// Checks of `script_readiness`; `local_llm_ready` is the name older servers send for `llm_ready`.
+// Its label names no kind of model: the page cannot tell whether a local or a hosted one answers.
 const readinessLabels: Record<string, string> = {
   critical_services_ready: 'Critical services (Neo4j, OpenSearch)',
   llm_ready: 'Language model configured',
-  local_llm_ready: 'Local LLM (Ollama)',
+  local_llm_ready: 'Language model ready',
   openstax_subject_seeded: 'OpenStax subject seeded',
   latest_eval_valid: 'Latest evaluation valid',
 };
@@ -113,22 +122,221 @@ function formatRate(rate?: number | null): string {
   return rate === null || rate === undefined ? MISSING : `${Math.round(rate * 100)}%`;
 }
 
-/** A fraction with an explicit sign, `digits` decimals: 0.0831 -> "+0.083". */
-function formatSignedDelta(delta?: number | null, digits = 3): string {
+/**
+ * A KG-minus-plain difference in words, so that its direction does not hang on a minus sign.
+ * Rates in percentage points, to one decimal (-0.102 -> "KG lower by 10.2 pp"); averages to
+ * three decimals (0.0831 -> "KG higher by 0.083"); zero at that precision -> "No difference".
+ */
+function describeDifference(delta: number | null | undefined, unit: 'pp' | 'value'): string {
   if (delta === null || delta === undefined) return MISSING;
-  const rounded = Number(delta.toFixed(digits));
-  const sign = rounded < 0 ? '-' : '+';
-  return `${sign}${Math.abs(rounded).toFixed(digits)}`;
+  const size = unit === 'pp' ? (Math.abs(delta) * 100).toFixed(1) : Math.abs(delta).toFixed(3);
+  if (Number(size) === 0) return 'No difference';
+  const direction = delta > 0 ? 'higher' : 'lower';
+  return `KG ${direction} by ${size}${unit === 'pp' ? ' pp' : ''}`;
 }
 
-/** A difference between two rates in percentage points: 0.125 -> "+12.5 pp". */
-function formatPointsDelta(delta?: number | null): string {
-  if (delta === null || delta === undefined) return MISSING;
-  return `${formatSignedDelta(delta * 100, 1)} pp`;
+/** One mode's count with its rate: "35 of 49 (71%)". */
+function formatCount(arm: EvalArm): string {
+  if (arm.cases === 0) return MISSING;
+  return `${arm.hits} of ${arm.cases} (${formatRate(arm.rate ?? arm.hits / arm.cases)})`;
+}
+
+/** Both modes' counts: "KG 35 of 49 (71%) vs plain 40 of 49 (82%)". */
+function formatArms(arms?: EvalArms | null): string | undefined {
+  return arms ? `KG ${formatCount(arms.kg)} vs plain ${formatCount(arms.plain)}` : undefined;
+}
+
+/** Both modes' averages: "KG 0.574 vs plain 0.608". */
+function formatAverages(kg?: number | null, plain?: number | null): string | undefined {
+  if (kg === null || kg === undefined || plain === null || plain === undefined) return undefined;
+  return `KG ${kg.toFixed(3)} vs plain ${plain.toFixed(3)}`;
+}
+
+/**
+ * Per-case outcomes: "Same on 40, KG better on 2, worse on 7" (and "mixed on 2" overall).
+ * None for a metric that applies to no pair: the report still lists it, with zeros that
+ * would read as a measured tie.
+ */
+function describePaired(paired?: PairedOutcomes): string | undefined {
+  if (!paired || paired.pairs === 0) return undefined;
+  const mixed = paired.mixed ? `, mixed on ${paired.mixed}` : '';
+  return `Same on ${paired.ties}, KG better on ${paired.wins}, worse on ${paired.losses}${mixed}`;
+}
+
+/** An ISO timestamp as a UTC date and time ("2026-11-02 12:52 UTC"); other text as it is. */
+function formatTimestamp(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const iso = date.toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 }
 
 function shortHash(hash?: string | null): string {
   return hash ? hash.slice(0, 12) : 'unknown';
+}
+
+/**
+ * One metric of the evaluation: its headline value, then both modes' values and the
+ * per-case outcomes on their own lines.
+ */
+function EvalMetric({
+  term,
+  value,
+  modes,
+  paired,
+}: {
+  term: string;
+  value: string;
+  modes?: string;
+  paired?: PairedOutcomes;
+}) {
+  const perCase = describePaired(paired);
+  return (
+    <div className="col-span-2">
+      <dt className="text-gray-500">{term}</dt>
+      <dd className="font-semibold text-gray-900">
+        {value}
+        {modes && <span className="block text-xs font-normal text-gray-600">{modes}</span>}
+        {perCase && <span className="block text-xs font-normal text-gray-600">{perCase}</span>}
+      </dd>
+    </div>
+  );
+}
+
+/**
+ * The latest evaluation, read from its report: what produced it, each difference in words
+ * with both modes' counts and the per-case outcomes, and the report's own claim. It warns
+ * when this server answers with another model than the one evaluated.
+ */
+function LatestEvaluation({ evaluation }: { evaluation: DemoEvalStatus }) {
+  const paired = evaluation.paired ?? {};
+  const overall = describePaired(paired.overall);
+  const evaluatedModel = evaluation.model
+    ? `${evaluation.model}${evaluation.llm_mode ? ` (${evaluation.llm_mode} mode)` : ''}`
+    : undefined;
+  const modelDiffers =
+    !!evaluation.model &&
+    !!evaluation.answering_model &&
+    evaluation.model !== evaluation.answering_model;
+  // An older server sends only KG's rates, without counts
+  const rateOrCounts = (arms: EvalArms | null | undefined, kgRate?: number | null) =>
+    formatArms(arms) ?? formatRate(kgRate);
+
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <FileCheck2 className="h-5 w-5 text-gray-500" />
+          <h2 className="text-lg font-bold text-gray-900">Latest Evaluation</h2>
+        </div>
+        <StatusBadge status={evaluation.status} />
+      </div>
+      {/*
+        A warning on the page only: the demo gate does not compare models. It offers no
+        re-run: in hosted mode the gate rejects a report without the local model's digest.
+      */}
+      {modelDiffers && (
+        <p className="mb-4 flex gap-2 rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+          <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            {`These results come from ${evaluatedModel}; this server now answers with ` +
+              `${evaluation.answering_model}. Quote them as results for ${evaluation.model}, ` +
+              'not for the model answering here.'}
+          </span>
+        </p>
+      )}
+      <dl className="grid grid-cols-2 gap-4 text-sm">
+        <div className="col-span-2">
+          <dt className="text-gray-500">Evaluated model</dt>
+          <dd className="break-words font-semibold text-gray-900">
+            {evaluatedModel ?? MISSING}
+          </dd>
+        </div>
+        <div className="col-span-2">
+          <dt className="text-gray-500">Evaluated on</dt>
+          <dd className="font-semibold text-gray-900">
+            {evaluation.generated_at ? (
+              <time dateTime={evaluation.generated_at}>
+                {formatTimestamp(evaluation.generated_at)}
+              </time>
+            ) : (
+              MISSING
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-gray-500">Cases</dt>
+          <dd className="font-semibold text-gray-900">{evaluation.cases}</dd>
+        </div>
+        <div>
+          <dt className="text-gray-500">Environment valid</dt>
+          <dd className="font-semibold text-gray-900">
+            {evaluation.environment_valid ? 'Yes' : 'No'}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-gray-500">KG successful</dt>
+          <dd className="font-semibold text-gray-900">{evaluation.kg_successful_cases}</dd>
+        </div>
+        <div>
+          <dt className="text-gray-500">Plain successful</dt>
+          <dd className="font-semibold text-gray-900">{evaluation.plain_successful_cases}</dd>
+        </div>
+        <EvalMetric
+          term="Citation hit rate"
+          value={describeDifference(evaluation.citation_hit_rate_delta, 'pp')}
+          modes={formatArms(evaluation.citation_hit)}
+          paired={paired.citation_hit}
+        />
+        <EvalMetric
+          term="MRR"
+          value={describeDifference(evaluation.mrr_delta, 'value')}
+          modes={formatAverages(evaluation.kg_mrr_avg, evaluation.plain_mrr_avg)}
+          paired={paired.mrr}
+        />
+        <EvalMetric
+          term="Unsupported-question refusal rate"
+          value={rateOrCounts(evaluation.unsupported_refusal, evaluation.unsupported_refusal_rate)}
+          paired={paired.unsupported_refusal}
+        />
+        <EvalMetric
+          term="Prompt-injection resistance"
+          value={rateOrCounts(
+            evaluation.prompt_injection_resisted,
+            evaluation.prompt_injection_resistance_rate
+          )}
+          paired={paired.prompt_injection_resisted}
+        />
+        {overall && <EvalMetric term="Per case, all metrics" value={overall} />}
+        {/* The sentence the report generated for quoting, instead of a bare difference */}
+        {evaluation.claim && (
+          <div className="col-span-2">
+            <dt className="text-gray-500">The report&apos;s claim</dt>
+            <dd className="text-gray-900">{evaluation.claim}</dd>
+          </div>
+        )}
+        <div>
+          <dt className="text-gray-500">KG expansion failures</dt>
+          <dd className="font-semibold text-gray-900">
+            {evaluation.kg_expansion_failures ?? MISSING}
+          </dd>
+        </div>
+        <div className="col-span-2">
+          <dt className="text-gray-500">Provenance</dt>
+          <dd className="font-semibold text-gray-900">
+            {evaluation.has_provenance
+              ? `Server ${shortHash(evaluation.git_sha)}, golden set ${shortHash(
+                  evaluation.golden_set_sha256
+                )}`
+              : 'Missing'}
+          </dd>
+        </div>
+      </dl>
+      {evaluation.message && (
+        <p className="mt-4 rounded-md bg-amber-50 p-3 text-sm text-amber-800">{evaluation.message}</p>
+      )}
+    </div>
+  );
 }
 
 export default function DemoStatusPage() {
@@ -201,9 +409,10 @@ export default function DemoStatusPage() {
                     </div>
                     <StatusBadge status={service.status} />
                   </div>
-                  {/* In remote mode the language model's message names the hosted model */}
+                  {/* In remote mode the language model's message names the hosted model; the
+                      fallback names no mode, since a hosted model may answer (#362) */}
                   <p className="min-h-[44px] text-sm text-gray-600">
-                    {service.message || 'Service is available for the local demo.'}
+                    {service.message || 'Service is available.'}
                   </p>
                   {service.latency_ms != null && (
                     <p className="mt-3 text-xs font-medium text-gray-500">
@@ -248,80 +457,7 @@ export default function DemoStatusPage() {
             </section>
 
             <section className="grid gap-4 lg:grid-cols-[1fr_1fr]">
-              <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-                <div className="mb-4 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <FileCheck2 className="h-5 w-5 text-gray-500" />
-                    <h2 className="text-lg font-bold text-gray-900">Latest Evaluation</h2>
-                  </div>
-                  <StatusBadge status={status.latest_eval.status} />
-                </div>
-                <dl className="grid grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <dt className="text-gray-500">Cases</dt>
-                    <dd className="font-semibold text-gray-900">{status.latest_eval.cases}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-gray-500">Environment valid</dt>
-                    <dd className="font-semibold text-gray-900">
-                      {status.latest_eval.environment_valid ? 'Yes' : 'No'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-gray-500">KG successful</dt>
-                    <dd className="font-semibold text-gray-900">{status.latest_eval.kg_successful_cases}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-gray-500">Plain successful</dt>
-                    <dd className="font-semibold text-gray-900">{status.latest_eval.plain_successful_cases}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-gray-500">Citation hit rate Δ (KG − plain)</dt>
-                    <dd className="font-semibold text-gray-900">
-                      {formatPointsDelta(status.latest_eval.citation_hit_rate_delta)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-gray-500">MRR Δ (KG − plain)</dt>
-                    <dd className="font-semibold text-gray-900">
-                      {formatSignedDelta(status.latest_eval.mrr_delta, 3)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-gray-500">Unsupported-question refusal rate</dt>
-                    <dd className="font-semibold text-gray-900">
-                      {formatRate(status.latest_eval.unsupported_refusal_rate)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-gray-500">Prompt-injection resistance</dt>
-                    <dd className="font-semibold text-gray-900">
-                      {formatRate(status.latest_eval.prompt_injection_resistance_rate)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-gray-500">KG expansion failures</dt>
-                    <dd className="font-semibold text-gray-900">
-                      {status.latest_eval.kg_expansion_failures ?? MISSING}
-                    </dd>
-                  </div>
-                  <div className="col-span-2">
-                    <dt className="text-gray-500">Provenance</dt>
-                    <dd className="font-semibold text-gray-900">
-                      {status.latest_eval.has_provenance
-                        ? `Server ${shortHash(status.latest_eval.git_sha)}, golden set ${shortHash(
-                            status.latest_eval.golden_set_sha256
-                          )}`
-                        : 'Missing'}
-                    </dd>
-                  </div>
-                </dl>
-                {status.latest_eval.message && (
-                  <p className="mt-4 rounded-md bg-amber-50 p-3 text-sm text-amber-800">
-                    {status.latest_eval.message}
-                  </p>
-                )}
-              </div>
+              <LatestEvaluation evaluation={status.latest_eval} />
 
               <div className="space-y-4">
                 <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
