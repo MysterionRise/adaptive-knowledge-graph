@@ -53,6 +53,14 @@ instead, with the model and the provider that `/demo-status` names:
 > excerpts go to that provider, and the learner profiles stay on this
 > machine.
 
+With the local model and a hosted fallback (`LLM_MODE=hybrid`), do not call
+the demo local either. Say the hosted line, with its second sentence as:
+
+> Today a local model answers, with [model] via [provider] as the fallback:
+> when the local model fails, the questions, the quiz topics and the retrieved
+> textbook excerpts go to that provider, and the learner profiles stay on this
+> machine.
+
 ## 0:45–1:35: Knowledge graph
 
 Open the **Graph** (`/graph`).

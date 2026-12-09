@@ -339,10 +339,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answering model, the provider's host and the app version; with
   `APP_ENV=production` only the first two. It reads the configuration only. The
   About page shows the model and the app version from it, or "A hosted model"
-  in production, and its static copy names both options. `DEMO_5MIN.md` and the
-  opening of `DEMO_PLAYBOOK.md` gain a hosted variant, and
-  `TRUST_AND_PRIVACY.md` and `CLIENT_LEAVE_BEHIND.md` a hosted section with what
-  goes to the provider. Local mode keeps the local wording.
+  in production, and its static copy names both options. The openings of
+  `DEMO_5MIN.md`, `DEMO_PLAYBOOK.md` and `CLIENT_DEMO_30MIN.md` gain a hosted
+  and a hybrid variant, the 30-minute script's scope line names both models,
+  `DEMO_PLAN.md` says not to present the architecture slide as all local after
+  switching to a hosted model, and `TRUST_AND_PRIVACY.md` and
+  `CLIENT_LEAVE_BEHIND.md` gain a hosted section with what goes to the
+  provider. Local mode keeps the local wording.
 - Learning paths, `/concepts/{c}/prerequisites` and `/concepts/{c}/dependents`
   listed a concept once for each path length that reached it
   ([#351](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/351)).

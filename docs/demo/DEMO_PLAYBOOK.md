@@ -67,6 +67,11 @@ provider that `/demo-status` names:
 > with a mastery estimate, live readiness checks and clearly stated production
 > boundaries.
 
+With the local model and a hosted fallback (`LLM_MODE=hybrid`), say the hosted
+line, with its second sentence as "Today a local model answers, with [model]
+via [provider] as the fallback, which receives the questions and the retrieved
+excerpts when the local model fails."
+
 Show:
 
 - the project [README](../../README.md)
