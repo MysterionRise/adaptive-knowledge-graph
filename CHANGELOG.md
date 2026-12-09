@@ -341,17 +341,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     0.1 (was 0.149).
   - **Parameters.** Slip 0.1 and guess 0.25, one over the four options of a
     question, are unchanged. A quiz reply whose question has other option ids
-    or another number of options is now invalid (502). The parameters are one
-    constant (`BKT_PARAMETERS`) and no longer stored with each concept; stored
-    profiles still load, and the old keys are dropped on the next answer.
-  - **Band.** The server decides each concept's band (`mastered-v1`):
-    "mastered" needs at least 5 answers, at least 80% of them correct, and a
-    mastery level of at least 0.7, so two correct answers no longer count.
-    `/student/mastery` returns `correct_attempts` and `mastery_band`;
+    (read in lower case, so "A" to "D" still pass) or another number of
+    options is now invalid (502). The parameters are one constant
+    (`BKT_PARAMETERS`) and no longer stored with each concept; stored profiles
+    still load, and the old keys are dropped on the next answer.
+  - **Band.** The API decides each concept's band (`mastered-v1`): "mastered"
+    needs at least 5 answers, at least 80% of them correct, and a mastery
+    level of at least 0.7, so in this band two correct answers no longer
+    count. `/student/mastery` returns `correct_attempts` and `mastery_band`;
     `/student/profile` adds `concepts`, with each concept's level, answer
-    counts and band (`mastery_levels` stays). The `/student/mastery`
-    description states the parameters and the real range, [0.1, 0.99] in BKT
-    mode (it said [0.1, 1.0]).
+    counts and band (`mastery_levels` stays). The interface still bands the
+    level alone (0.7 and above shows "Mastered") until it reads this band from
+    the API. The seeded demo learner's strong areas now have the answers the
+    band asks for. The `/student/mastery` description states the parameters
+    and the real range, [0.1, 0.99] in BKT mode (it said [0.1, 1.0]).
 - Hosted Claude 5.x models through Anthropic's OpenAI-compatible endpoint
   answered every request with HTTP 400 ("`temperature` is deprecated for this
   model"), so answers, quizzes, recommendations and graph queries all failed

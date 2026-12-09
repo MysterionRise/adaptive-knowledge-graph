@@ -34,8 +34,14 @@ learner data, and learners who do improve are not simulated.
 
 The band rule ``mastered-v1`` (``backend/app/student/models.py``) needs evidence as well as
 a level of 0.7: at least 5 answers, at least 80% of them correct. After 12 answers it marks
-1.8% of the P = 0.5 learners and 78% of the P = 0.85 ones; the level alone, as the
-interface judged it before #350, would mark 25% and 95%.
+1.8% of the P = 0.5 learners and 78% of the P = 0.85 ones; the level alone (0.7 and above,
+the interface's rule until it shows this band, #350) would mark 25% and 95%.
+
+#399 also counts the learners shown mastered at least once within the 12 answers. The band
+follows the running record, so a learner with a lucky start, such as the demo plan's 4 of
+the first 5 answers right, is mastered until later wrong answers take the band away. Here
+that happens to 19% of the P = 0.5 learners and 4% of the P = 0.33 ones (at most 24% and 7%
+over the seeds 0 to 99); the level alone would mark 63% and 25% at least once.
 
 New names of the learner model are read through the module (``models.BKT_PARAMETERS``), so
 on a checkout without them each test fails on its own and the simulation still runs.
@@ -86,21 +92,28 @@ def _target(p_correct: float) -> float:
     return (p_correct - GUESS) / (1 - SLIP - GUESS)
 
 
-def _simulate(p_correct: float) -> list[ConceptMastery]:
-    """The concept records of LEARNERS learners after ANSWERS answers each.
+def _trajectories(p_correct: float) -> list[list[ConceptMastery]]:
+    """For each of LEARNERS learners, a copy of the concept record after each answer.
 
     The service object skips its constructor: ``_apply_answer`` changes the profile it is
     given and never opens the database.
     """
     service = StudentService.__new__(StudentService)
     rng = random.Random(SEED)
-    records = []
+    trajectories = []
     for _ in range(LEARNERS):
         profile = StudentProfile(student_id="simulated")
+        trajectory = []
         for _ in range(ANSWERS):
             service._apply_answer(profile, CONCEPT, rng.random() < p_correct)
-        records.append(profile.mastery_map[CONCEPT])
-    return records
+            trajectory.append(profile.mastery_map[CONCEPT].model_copy())
+        trajectories.append(trajectory)
+    return trajectories
+
+
+def _simulate(p_correct: float) -> list[ConceptMastery]:
+    """The concept records of LEARNERS learners after ANSWERS answers each."""
+    return [trajectory[-1] for trajectory in _trajectories(p_correct)]
 
 
 def _mean_gap(p_correct: float) -> float:
@@ -167,6 +180,35 @@ def test_mastered_needs_evidence():
     assert share(average, "mastered") <= 0.05
     assert share(strong, "mastered") >= 0.6
     assert sum(record.mastery_level >= 0.7 for record in average) / LEARNERS > 0.2
+
+
+def test_mastered_at_some_point_needs_a_run_of_good_answers():
+    """Mastered at least once within the 12 answers: at most 30% at P = 0.5, 10% at 0.33.
+
+    #399 reports this share too: with transit 0.1 and the level alone it was 93% of these
+    P = 0.5 learners. With mastered-v1 it is 19% and 4%, against 63% and 25% for the level
+    alone: the band follows the running record, so whoever is mastered had at least 80% of
+    their answers right at that moment.
+    """
+
+    def mastered(record: ConceptMastery) -> bool:
+        return record.mastery_band == "mastered"
+
+    def level_alone(record: ConceptMastery) -> bool:
+        return record.mastery_level >= 0.7
+
+    def share_at_some_point(trajectories, judged) -> float:
+        return sum(any(map(judged, trajectory)) for trajectory in trajectories) / LEARNERS
+
+    weak, average = _trajectories(0.33), _trajectories(0.5)
+
+    assert share_at_some_point(average, mastered) <= 0.3
+    assert share_at_some_point(weak, mastered) <= 0.1
+    assert share_at_some_point(average, level_alone) > 0.5
+    for trajectory in weak + average:
+        for record in filter(mastered, trajectory):
+            assert record.attempts >= 5
+            assert 5 * record.correct_attempts >= 4 * record.attempts
 
 
 @pytest.mark.parametrize(

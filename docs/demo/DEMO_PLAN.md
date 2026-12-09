@@ -190,7 +190,8 @@ Answer 5 (correct): 0.748 → 0.916 | bkt=0.9160 | difficulty=hard | band=master
 - The earlier model was linear (+0.15 / −0.10) and could not model guessing or
   slipping.
 - BKT uses four parameters: P(L) starts at 0.3, P(Transit) = 0.02,
-  P(Slip) = 0.1 and P(Guess) = 0.25 (one of the four options).
+  P(Slip) = 0.1 and P(Guess) = 0.25, one over the four options (a blind pick
+  is right one time in four).
 - The response includes `bkt_p_known`, the Bayesian probability that the
   learner knows the skill, and the answers it rests on (`total_attempts` and
   `correct_attempts`).

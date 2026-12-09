@@ -422,10 +422,12 @@ This is a proof of concept and pilot prototype. Known limitations:
   data. The transit was chosen in a simulation
   (`backend/tests/test_student_calibration.py`): for simulated learners who
   answer right with a fixed probability from 0.33 to 0.85, the mean estimate
-  after 12 answers stays within 0.1 of the level those answers support. A
-  concept counts as mastered only after at least 5 answers, at least 80% of
-  them correct, and an estimate of at least 0.7. Question difficulty is
-  estimated by the LLM. There is no item response theory (IRT) model.
+  after 12 answers stays within 0.1 of the level those answers support. The
+  API counts a concept as mastered only after at least 5 answers, at least 80%
+  of them correct, and an estimate of at least 0.7 (`mastery_band`); the
+  interface still shows "Mastered" from an estimate of 0.7 alone until it
+  reads that band. Question difficulty is estimated by the LLM. There is no
+  item response theory (IRT) model.
 - **No LMS integration.** There is no LTI or gradebook support.
 - **Two seeded subjects.** Biology and World History are configured but not
   seeded yet

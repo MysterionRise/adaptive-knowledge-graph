@@ -1012,8 +1012,9 @@ class TestOptionIds:
             pytest.param(_options("a", "b", "c"), id="three-options"),
             pytest.param(_options("a", "b", "c", "d", "e"), id="five-options"),
             pytest.param(_options("a", "b", "c", "e"), id="ids-a-b-c-e"),
-            pytest.param(_options("A", "B", "C", "D"), id="upper-case-ids"),
             pytest.param(_options("1", "2", "3", "4"), id="numbered-ids"),
+            # "A" is read as "a", so this reply offers "a" twice and no "d"
+            pytest.param(_options("a", "A", "b", "c"), id="same-id-in-two-cases"),
         ],
     )
     async def test_other_options_are_an_invalid_reply(self, options):
@@ -1024,6 +1025,32 @@ class TestOptionIds:
 
         with pytest.raises(QuizGenerationError, match=r"#2: .*option ids"):
             await gen.generate_from_topic("The American Revolution", num_questions=2)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("ids", "key"),
+        [
+            pytest.param(("A", "B", "C", "D"), "C", id="upper-case-ids"),
+            pytest.param((" a", "b ", "C", "d"), " c ", id="spaces-and-mixed-case"),
+        ],
+    )
+    async def test_ids_are_read_in_lower_case_without_spaces(self, ids, key):
+        """A reply with "A" to "D" still has the options a to d, and is delivered with them.
+
+        Rejecting it would fail the whole quiz (502) over a small model's capitals. Before
+        #399 such ids were delivered as they came, and a key with spaces matched no option.
+        """
+        gen, mock_llm, _ = _floor_generator([AMERICAN_REVOLUTION], rng=random.Random(5))
+        mock_llm.generate.return_value = _reply(
+            _question(options=_options(*ids), correct_option_id=key)
+        )
+
+        quiz = await gen.generate_from_topic("The American Revolution", num_questions=1)
+
+        (question,) = quiz.questions
+        assert [option.id for option in question.options] == ["a", "b", "c", "d"]
+        texts = {option.id: option.text for option in question.options}
+        assert texts[question.correct_option_id] == "Answer C"
 
     @pytest.mark.asyncio
     async def test_the_options_may_come_in_any_order(self):

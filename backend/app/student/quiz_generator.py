@@ -53,6 +53,11 @@ _OPTIONS_EXAMPLE = ",\n".join(
 )
 
 
+def _option_id(raw: str) -> str:
+    """An option id as the generator compares and delivers it: stripped and in lower case."""
+    return raw.strip().lower()
+
+
 def _raw_words(text: str) -> list[str]:
     """Letter and digit runs of the text, after NFKC normalisation and case folding."""
     return _WORD_RE.findall(unicodedata.normalize("NFKC", text).casefold())
@@ -242,7 +247,11 @@ class QuizGenerator:
                 str(q_data.get("difficulty", "medium"))
             )
 
-        options = [QuizOption(**opt) for opt in q_data["options"]]
+        # Ids are read in lower case without surrounding spaces, so "A" to "D" are "a" to "d"
+        options = [
+            QuizOption(id=_option_id(option.id), text=option.text)
+            for option in (QuizOption(**opt) for opt in q_data["options"])
+        ]
         option_ids = [option.id for option in options]
         if len(set(option_ids)) != len(option_ids):
             raise ValueError(f"duplicate option ids {option_ids!r}")
@@ -251,6 +260,8 @@ class QuizGenerator:
         if set(option_ids) != set(QUIZ_OPTION_IDS):
             raise ValueError(f"option ids {option_ids!r} are not exactly {list(QUIZ_OPTION_IDS)!r}")
         correct_option_id = q_data["correct_option_id"]
+        if isinstance(correct_option_id, str):
+            correct_option_id = _option_id(correct_option_id)
         if correct_option_id not in option_ids:
             raise ValueError(f"correct_option_id {correct_option_id!r} matches no option")
 

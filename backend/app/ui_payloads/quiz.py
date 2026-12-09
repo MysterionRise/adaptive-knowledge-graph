@@ -7,8 +7,9 @@ from backend.app.ui_payloads.decisions import DecisionRecordPayload
 QUIZ_OPTION_IDS: Final = ("a", "b", "c", "d")
 """The option ids of every delivered question.
 
-The quiz generator asks for exactly these and rejects a question with other ids or another
-number of options, and the learner model's guess parameter is one over their number.
+The quiz generator asks for exactly these and rejects a question with other ids (read in
+lower case, without surrounding spaces) or another number of options, and the learner
+model's guess parameter is one over their number.
 """
 
 
