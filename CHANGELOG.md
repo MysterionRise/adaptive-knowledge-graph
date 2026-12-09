@@ -89,7 +89,7 @@ From 0.3.0, with data seeded by that release:
   after `poetry install`, `make doctor` fails when an index no longer matches
   the installed embedding stack, and `make embedding-parity SUBJECT=…`
   compares stored vectors with new ones.
-  <!-- FILL (embedding parity measured in the release session: the min cosine that "make embedding-parity SUBJECT=us_history RERANKER=1" and "make embedding-parity SUBJECT=economics RERANKER=1" print for an index built by 0.3.0, as one sentence. The maintainer's comment of 2 November on pull request #278 records the same check for these lock versions, without the reranker check: cite it if the session does not repeat the measurement. If #337 merged, update the versions above, and the fallback is the parity result pasted on #337) -->
+  <!-- FILL (embedding parity measured in the release session: the min cosine that "make embedding-parity SUBJECT=us_history RERANKER=1" and "make embedding-parity SUBJECT=economics RERANKER=1" print for an index built by 0.3.0, as one sentence. The maintainer's comment of 2 November on pull request #278 records the same check for these lock versions, without the reranker check: cite it if the session does not repeat the measurement. The versions above stay: the embedding-stack update of #337 merges after the tag, see #442) -->
 - **Window retrieval.** Clearing a subject's graph also removes its Chunk
   nodes and NEXT edges. If you use `VECTOR_BACKEND=neo4j` or `hybrid`, run
   `make build-windows SUBJECT=…` again after the rebuild.
@@ -123,12 +123,69 @@ From 0.3.0, with data seeded by that release:
   chunk's id (null for a source from window retrieval), which Compare
   matches the two answers' sources by
   ([#358](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/358)).
+  `POST /student/mastery` gains `correct_attempts` and `mastery_band`;
+  `/student/profile` and `/student/reset` gain `concepts`, with each
+  concept's level, answer counts and band, and round the levels to 3 places,
+  `mastery_levels` included, as the reply to an answer already did
+  ([#399](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/399),
+  [#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)).
+  `latest_eval` in `/demo/status` gains `model`, `llm_mode`,
+  `answering_model`, the per-mode counts `citation_hit`,
+  `unsupported_refusal` and `prompt_injection_resisted`, `kg_mrr_avg`,
+  `plain_mrr_avg`, `paired` and `claim`
+  ([#357](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/357),
+  [#360](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/360)).
+  A new public route, `GET /api/v1/demo/deployment`, says which model
+  answers: the LLM mode and whether a hosted provider receives questions,
+  and outside `APP_ENV=production` also the model, the provider's host and
+  the app version
+  ([#362](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/362)).
+- **The learner model.** The BKT learning step (transit) is 0.02, not 0.1,
+  and the parameters are no longer stored with each concept
+  ([#399](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/399)).
+  Stored profiles load as they are and keep their levels. The next answer on
+  a concept updates it with the new parameters and drops that concept's
+  stored `bkt_p_transit`, `bkt_p_slip` and `bkt_p_guess`. A concept counts
+  as mastered only under the rule `mastered-v1`: at least 5 answers, at
+  least 80% of them correct, and a level of at least 0.7. A stored level of
+  0.7 or more with less evidence now shows as "In Progress"
+  ([#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)).
+- **A learner per browser.** The interface sends a random learner id, kept
+  per browser, with every learner request
+  ([#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)).
+  Progress stored under the API's default learner, `default`, which every
+  browser used before, is no longer shown in the interface. It stays in the
+  store, and the API still returns it to a request without `student_id` or
+  with `student_id=default`. The seeded demo learner is `default` too:
+  `make seed` and `make demo-client-prep` rewrite it, now with 8 of 10
+  correct answers for The Constitution and for Supply and Demand, which
+  `mastered-v1` counts as mastered. The profile seeded by 0.3.0 has 7 of 9
+  and 6 of 8, which it counts as in progress.
 - **Quiz topics.** `/quiz/generate` and `/quiz/generate-adaptive` now build a
   quiz only from a retrieved passage that holds enough of the topic's words
   (`QUIZ_TOPIC_MIN_TERM_COVERAGE`, default 0.75), and answer 404 when none
   does; 0.3.0 made a quiz from whatever passage ranked first. A topic without
   a letter or a digit gets 422
   ([#347](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/347)).
+  Each question of the model's reply must have exactly four options with the
+  ids `a` to `d`, read in lower case, so `A` to `D` pass; a reply with other
+  ids or another number of options is invalid, and both routes answer 502,
+  as for other invalid replies
+  ([#399](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/399)).
+  0.3.0 accepted any ids and any number of options, so this matters most
+  with a hosted model.
+- **Remote mode.** With `LLM_MODE=remote`, `/health/ready` and Demo Status
+  no longer only check that a key and a model are set: they send the
+  provider a small chat completion (16 tokens at most), and keep the result
+  for five minutes, or one minute after a failure
+  ([#353](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/353)).
+  When the provider rejects the key or the model (HTTP 400, 401, 402, 403 or
+  404), or no key or model is set, `/health/ready` answers 503, so a probe
+  takes the API out of service until the setting is fixed. The
+  `your_api_key_here` placeholder of 0.3.0's `.env.example` counts as no
+  key. Local and hybrid mode send no check. In remote and hybrid mode,
+  `/graph/query` without a key or a model answers 503 with the missing
+  setting; with `preview_only` it answered 200 without a query.
 - **torch.**
   torch stays on 2.10 (`>=2.10.0,<2.11` in `pyproject.toml`), and the GPU
   image stays on CUDA 12.8. The two torch advisories allowlisted in
