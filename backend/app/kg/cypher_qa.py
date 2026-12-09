@@ -37,9 +37,17 @@ from pydantic import SecretStr
 from backend.app.core.exceptions import (
     LLMConnectionError,
     LLMGenerationError,
+    LLMNotConfiguredError,
+    LLMProviderRejectedError,
     Neo4jConnectionError,
+    provider_rejection,
 )
 from backend.app.core.settings import settings
+from backend.app.nlp.llm_client import (
+    log_provider_rejection,
+    remote_configuration_error,
+    remote_provider_host,
+)
 
 # Transaction timeout for every statement sent through ReadOnlyNeo4jGraph.
 QUERY_TIMEOUT_SECONDS = 30.0
@@ -61,6 +69,26 @@ class GeneratedCypherError(LLMGenerationError):
 
     Invalid LLM output: the API contract for that is HTTP 502.
     """
+
+
+def _provider_rejection(error: BaseException) -> LLMProviderRejectedError | None:
+    """The configuration error for a hosted provider's rejection, else None.
+
+    langchain-openai raises the openai client's errors unchanged (AuthenticationError,
+    PermissionDeniedError, NotFoundError, BadRequestError and a plain APIStatusError for
+    402), with the parsed reply as ``body``. A 401, 402, 403 or 404, or a 400 naming an
+    unknown model, is a rejection (``provider_rejection``; a 403 from moderation refuses only
+    this request). The provider's reply is logged with the configured host, cut to 500
+    characters; the returned error's message names the setting to fix (#353). Callers raise
+    it ``from None``: the openai error's message carries the whole reply, and the routes log
+    the traceback.
+    """
+    if not isinstance(error, openai.APIStatusError):
+        return None
+    rejection = provider_rejection(error.status_code, error.body, remote_provider_host())
+    if rejection is not None:
+        log_provider_rejection(rejection, error.message)
+    return rejection
 
 
 # LLM output often arrives as a Markdown block. langchain's extract_cypher() drops the
@@ -453,7 +481,13 @@ class CypherQAService:
                     temperature=0.0,  # Deterministic for Cypher
                 )
             else:
-                # remote and hybrid: OpenRouter through its OpenAI-compatible API
+                # remote and hybrid: OpenRouter through its OpenAI-compatible API. Without a
+                # key or a model nothing is sent, and the error names the missing setting.
+                missing = remote_configuration_error(
+                    settings.openrouter_api_key, settings.openrouter_model
+                )
+                if missing is not None:
+                    raise missing
                 from langchain_openai import ChatOpenAI
 
                 self._llm = ChatOpenAI(
@@ -508,6 +542,11 @@ class CypherQAService:
                 types, unknown names): invalid LLM output, answered with 502.
             Neo4jConnectionError: Neo4j is not available or rejects our credentials.
             LLMConnectionError: The LLM backend (Ollama or OpenRouter) is unreachable.
+            LLMNotConfiguredError: OPENROUTER_API_KEY or OPENROUTER_MODEL is not set
+                (remote and hybrid mode); nothing was sent.
+            LLMProviderRejectedError: The hosted provider rejected the configured key,
+                account or model (HTTP 401, 402, 403 or 404, or a 400 naming an unknown
+                model), or its moderation refused this request (a 403).
             LLMGenerationError: The LLM backend returned an error, or building or running
                 the chain failed with any other ValueError (langchain reports configuration
                 errors that way).
@@ -538,6 +577,9 @@ class CypherQAService:
             logger.opt(exception=True).error("LLM backend unreachable: {}", e)
             raise LLMConnectionError("LLM backend is not available") from e
         except (ollama.ResponseError, ollama.RequestError, openai.APIError) as e:
+            rejection = _provider_rejection(e)
+            if rejection is not None:
+                raise rejection from None
             logger.opt(exception=True).error("LLM backend error: {}", e)
             raise LLMGenerationError("Cypher QA chain failed") from e
         except ValueError as e:
@@ -572,6 +614,13 @@ class CypherQAService:
 
         Returns:
             Generated Cypher query or None if generation failed
+
+        Raises:
+            LLMNotConfiguredError: OPENROUTER_API_KEY or OPENROUTER_MODEL is not set
+                (remote and hybrid mode); reported instead of None.
+            LLMProviderRejectedError: The hosted provider rejected the configured key,
+                account or model (a configuration error), or its moderation refused this
+                request; reported instead of None.
         """
         try:
             # Get schema
@@ -590,7 +639,12 @@ class CypherQAService:
             logger.info("Generated Cypher (preview): {}", cypher)
             return cypher
 
+        except LLMNotConfiguredError:
+            raise
         except Exception as e:
+            rejection = _provider_rejection(e)
+            if rejection is not None:
+                raise rejection from None
             logger.opt(exception=True).error("Cypher generation error: {}", e)
             return None
 

@@ -11,7 +11,7 @@ Tests cover:
 """
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -421,6 +421,37 @@ class TestAdvancementBlock:
 
         adv = result.advancement[0].advanced_topics[0]
         assert adv.mastery == 0.123
+
+
+@pytest.mark.unit
+def test_a_rejected_deep_dive_is_dropped_but_shows_in_readiness(client, hosted_llm):
+    """#353: a provider's 401 still drops only the deep dive (showing that is #390), but
+    it is a configuration error: it is logged as one and readiness reports it at once.
+    """
+    from backend.app.main import ServiceHealth, ServiceStatus
+    from backend.app.nlp.llm_client import get_llm_client
+
+    svc, _, _, _, _, _ = _build_mocks()
+    svc.llm = get_llm_client()  # the real client, answered by the fake hosted provider
+    hosted_llm.status = 401
+
+    result = asyncio.run(svc.generate_recommendations("topic", _make_questions(1, 1)))
+
+    assert result.path_type == "advancement"
+    assert result.advancement[0].deep_dive_content is None
+    assert len(hosted_llm.requests) == 1
+    hosted_llm.status = 200  # readiness must not need to ask the provider again
+
+    ok = ServiceHealth(status=ServiceStatus.OK)
+    with (
+        patch("backend.app.main.check_neo4j_health", return_value=ok),
+        patch("backend.app.main.check_opensearch_health", return_value=ok),
+    ):
+        ready = client.get("/health/ready")
+
+    assert ready.status_code == 503
+    assert "OPENROUTER_API_KEY" in ready.json()["services"]["ollama"]["message"]
+    assert len(hosted_llm.requests) == 1
 
 
 # ---------------------------------------------------------------------------

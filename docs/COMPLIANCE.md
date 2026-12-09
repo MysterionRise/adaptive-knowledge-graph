@@ -108,6 +108,11 @@ OPENROUTER_API_KEY=...
   graph schema.
 - In `hybrid` mode this happens whenever the local call fails, so data can
   leave the machine even though Ollama is the primary model.
+- In `remote` mode, `/health/ready` and `/api/v1/demo/status` also send the
+  provider a fixed one-line test prompt, with no learner data or textbook text,
+  to check the key and the model: at most once every five minutes while it
+  answers, once a minute while it does not, and only while something polls
+  them.
 - OpenRouter's [privacy policy](https://openrouter.ai/privacy) applies, and it
   may log requests.
 

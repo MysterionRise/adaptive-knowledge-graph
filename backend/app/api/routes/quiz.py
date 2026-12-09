@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from loguru import logger
 
+from backend.app.api.llm_errors import llm_unavailable
 from backend.app.api.validators import (
     DEFAULT_STUDENT_ID,
     ConceptStr,
@@ -76,9 +77,7 @@ def _quiz_generation_errors(operation: str) -> Iterator[None]:
         ) from e
     except (LLMConnectionError, LLMGenerationError) as e:
         logger.exception("{} failed, the LLM service is unavailable: {}", operation, e)
-        raise HTTPException(
-            status_code=503, detail="Quiz generation service temporarily unavailable"
-        ) from e
+        raise llm_unavailable(e, "Quiz generation service temporarily unavailable") from e
     except ValueError as e:
         if str(e).startswith(_NO_CONTENT_MESSAGE_PREFIX):
             raise HTTPException(status_code=404, detail=TOPIC_NOT_FOUND) from None

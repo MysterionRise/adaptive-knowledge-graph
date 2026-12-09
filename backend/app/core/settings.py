@@ -38,6 +38,11 @@ PRIVACY_CLOUD_MODEL_ERROR = (
 )
 
 
+# OPENROUTER_API_KEY values that mean "not set": blank, and the placeholder that
+# .env.example shipped with up to v0.3.0.
+OPENROUTER_API_KEY_PLACEHOLDERS = frozenset({"", "your_api_key_here"})
+
+
 # Hugging Face commits the default models load unless a revision is configured (#71), so an
 # upstream update cannot silently change the vectors in an existing index. Keyed by model:
 # a different EMBEDDING_MODEL is never pinned to this commit. "main" follows the branch.
@@ -169,7 +174,20 @@ class Settings(BaseSettings):
     llm_retry_max_wait: float = 10.0  # Max backoff (seconds)
 
     # OpenRouter (remote provider; never called while PRIVACY_LOCAL_ONLY=true)
-    openrouter_api_key: str = ""
+    openrouter_api_key: str = ""  # the .env.example placeholder counts as unset
+
+    @field_validator("openrouter_api_key", mode="before")
+    @classmethod
+    def _placeholder_key_means_unset(cls, value: object) -> object:
+        """A blank key, or the placeholder of an old .env.example copy, means no key (#353).
+
+        Otherwise a fresh copy of the template looked configured, and readiness reported
+        a hosted model as ready that could never answer.
+        """
+        if isinstance(value, str) and value.strip() in OPENROUTER_API_KEY_PLACEHOLDERS:
+            return ""
+        return value
+
     openrouter_model: str = "mistralai/mixtral-8x7b-instruct"
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_verify_ssl: bool = True

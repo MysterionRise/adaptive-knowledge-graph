@@ -9,9 +9,11 @@ import asyncio
 
 from loguru import logger
 
+from backend.app.core.exceptions import LLMProviderRejectedError
 from backend.app.core.subjects import get_subject
 from backend.app.kg.neo4j_adapter import Neo4jAdapter, get_neo4j_adapter
 from backend.app.nlp.llm_client import LLMClient, get_llm_client
+from backend.app.nlp.llm_probe import record_rejection
 from backend.app.rag.retriever import OpenSearchRetriever, get_retriever, is_reference_section
 from backend.app.student.student_service import StudentService, get_student_service
 from backend.app.ui_payloads.recommendations import (
@@ -275,6 +277,12 @@ class RecommendationService:
             return result
         except TimeoutError:
             logger.warning(f"Deep dive generation timed out for {concept}")
+            return None
+        except LLMProviderRejectedError as e:
+            # Usually a configuration error, not a passing failure: readiness reports it at
+            # once (record_rejection leaves out a 403, which can come from moderation)
+            record_rejection(e)
+            logger.error("Deep dive generation failed for {}: {}", concept, e)
             return None
         except Exception as e:
             logger.warning(f"Deep dive generation failed for {concept}: {e}")

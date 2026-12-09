@@ -96,7 +96,11 @@ test targets one charge, a weakness the review found.
 - Name files `test_*.py`, functions `test_*` and classes `Test*`.
 - Mock external services with the fixtures in `conftest.py` or `pytest-mock`'s
   `mocker`; a test must not need the network, a running database or a model
-  download.
+  download. For `LLM_MODE=remote`, the `hosted_llm` fixture configures a hosted
+  model and answers its requests with a fake provider
+  (`backend/tests/fake_llm_provider.py`): set its `status` and `reply`, and read
+  the requests it got. An autouse fixture clears the cached readiness
+  check of the hosted model between tests.
 - Mark async tests with `@pytest.mark.asyncio` (`pytest-asyncio`).
 - Add a marker when it helps people select the test, and a regression test
   for every bug fix.

@@ -294,7 +294,12 @@ Local service URLs: Neo4j Browser <http://localhost:7474> (development login
   [infra/compose/README.md](infra/compose/README.md#linux-notes).
 - **Answers say no relevant content was found, or the graph is empty.** Seeding
   did not finish. Run `make seed` again and watch for errors.
-- **`/health/ready` returns `503`.** Neo4j or OpenSearch is down. Run `make up`.
+- **`/health/ready` returns `503`.** Neo4j or OpenSearch is down: run
+  `make up`. With `LLM_MODE=remote`, it also means that the hosted model cannot
+  answer: no key or model is set, or the provider rejected them. The `ollama`
+  entry names the setting to fix (`OPENROUTER_API_KEY`, `OPENROUTER_MODEL` or
+  `OPENROUTER_SEND_TEMPERATURE`). A provider that is busy or failing shows
+  `degraded` instead.
 - **The API refuses to start with "PRIVACY_LOCAL_ONLY=true requires
   LLM_MODE=local".** Remote LLM modes need `PRIVACY_LOCAL_ONLY=false`. See
   [Configuration](#configuration).
@@ -332,7 +337,7 @@ need:
 | `CORS_ORIGINS`, `CORS_ALLOW_METHODS`, `CORS_ALLOW_HEADERS` | `http://localhost:3000,http://localhost:3001`; `GET,POST,OPTIONS`; `Content-Type,X-API-Key,X-Request-ID` | Comma-separated CORS allow-lists. |
 | `TRUST_PROXY_HEADERS` | `false` | Keys rate limits on the right-most `X-Forwarded-For` hop. Enable it only behind a proxy that appends the client IP. |
 | `PRIVACY_LOCAL_ONLY` | `true` | Keeps questions, textbook context and usage data local. While it is `true` the API refuses to start unless `LLM_MODE=local`, `LLM_OLLAMA_HOST` is loopback or private (`localhost`, `ollama`, `host.docker.internal`, `host.containers.internal`, a private IP, or a name resolving only to those), `LLM_LOCAL_MODEL` is not an Ollama cloud model (`-cloud`, `:cloud`) and no LangSmith tracing variable (`LANGSMITH_TRACING`, `LANGCHAIN_TRACING_V2`, ...) is on. The API also runs the Hugging Face Hub offline once its models are cached. |
-| `LLM_MODE` | `local` | `local` uses Ollama. `remote` uses the OpenAI-compatible chat-completions endpoint at `OPENROUTER_BASE_URL` (OpenRouter by default; any provider with that API works) with `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`. `hybrid` tries Ollama and falls back to that endpoint. Both remote modes send questions and retrieved excerpts to the provider and require `PRIVACY_LOCAL_ONLY=false`; the demo status page then reports the hosted model as the one that answers. For Claude 5.x through Anthropic (`OPENROUTER_BASE_URL=https://api.anthropic.com/v1`), also set `OPENROUTER_SEND_TEMPERATURE=false`: those models reject any temperature but their default. |
+| `LLM_MODE` | `local` | `local` uses Ollama. `remote` uses the OpenAI-compatible chat-completions endpoint at `OPENROUTER_BASE_URL` (OpenRouter by default; any provider with that API works) with `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`. `hybrid` tries Ollama and falls back to that endpoint. Both remote modes send questions and retrieved excerpts to the provider and require `PRIVACY_LOCAL_ONLY=false`; the demo status page then reports the hosted model as the one that answers. In `remote` mode, `/health/ready` and the demo status page check the key and the model with a small request to the provider, kept for five minutes (one minute after a failure). For Claude 5.x through Anthropic (`OPENROUTER_BASE_URL=https://api.anthropic.com/v1`), also set `OPENROUTER_SEND_TEMPERATURE=false`: those models reject any temperature but their default. |
 | `EMBEDDING_DEVICE` | `auto` | `auto` picks `cuda`, then `mps`, then `cpu`. Set a device to override. |
 | `LLM_LOCAL_MODEL` | `llama3.1:8b-instruct-q4_K_M` | Ollama model tag. |
 | `LLM_OLLAMA_HOST` | `http://localhost:11434` | Ollama URL. |

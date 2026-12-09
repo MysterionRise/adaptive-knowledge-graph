@@ -13,6 +13,7 @@ import ssl
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import aiohttp
 from loguru import logger
@@ -27,7 +28,11 @@ from tenacity import (
 from backend.app.core.exceptions import (
     LLMConnectionError,
     LLMGenerationError,
+    LLMNotConfiguredError,
+    LLMProviderRejectedError,
     LLMTimeoutError,
+    loggable_provider_reply,
+    provider_rejection,
 )
 from backend.app.core.settings import settings
 
@@ -35,9 +40,57 @@ LLMProvider = Literal["local", "remote"]
 
 DEFAULT_MAX_TOKENS = 1024
 
+# Public messages for a hosted model that cannot be called, in readiness and in errors
+NO_KEY_MESSAGE = "OPENROUTER_API_KEY is not set"
+NO_MODEL_MESSAGE = "OPENROUTER_MODEL is not set"
+
 
 class RemoteLLMDisabledError(LLMGenerationError):
     """A remote LLM call was attempted while PRIVACY_LOCAL_ONLY is enabled."""
+
+
+def remote_configuration_error(api_key: str, model: str) -> LLMNotConfiguredError | None:
+    """The error for a hosted model without a key or a model; None when both are set.
+
+    A blank key, or the placeholder of an old ``.env.example``, is already "" in settings.
+    """
+    if not api_key:
+        return LLMNotConfiguredError(NO_KEY_MESSAGE)
+    if not model:
+        return LLMNotConfiguredError(NO_MODEL_MESSAGE)
+    return None
+
+
+def remote_provider_host(base_url: str | None = None) -> str:
+    """The host name of OPENROUTER_BASE_URL (or ``base_url``), never its key or full URL."""
+    url = settings.openrouter_base_url if base_url is None else base_url
+    return urlsplit(url).hostname or "remote provider"
+
+
+def log_provider_rejection(
+    rejection: LLMProviderRejectedError, reply: str, prefix: str = ""
+) -> None:
+    """Log a provider's rejection with its host and reply (cut to 500 characters).
+
+    A rejected key, account or model is a configuration error; a moderation refusal of one
+    request is a warning.
+    """
+    if rejection.reason == "request":
+        logger.warning(
+            "{}LLM provider {} refused this request (HTTP {}): {}",
+            prefix,
+            rejection.host,
+            rejection.status,
+            loggable_provider_reply(reply),
+        )
+    else:
+        logger.error(
+            "{}LLM provider {} rejected the configured key or model (HTTP {}): {}",
+            prefix,
+            rejection.host,
+            rejection.status,
+            loggable_provider_reply(reply),
+        )
 
 
 @dataclass(frozen=True)
@@ -92,6 +145,29 @@ class LLMClient:
         """The model tried first in this mode (the OpenRouter model in remote mode)."""
         return self.remote_model if self.mode == "remote" else self.local_model
 
+    @property
+    def remote_host(self) -> str:
+        """The hosted provider's host name (from OPENROUTER_BASE_URL), for logs and errors."""
+        return remote_provider_host(self.openrouter_base_url)
+
+    def _remote_error(self, status: int, body: str) -> LLMGenerationError:
+        """The error for a non-200 reply from the hosted provider.
+
+        The reply body goes to the log only (cut to 500 characters), with the configured
+        host. 401, 402, 403 and 404, and a 400 naming an unknown model, mean the key, account
+        or model is unusable: ``LLMProviderRejectedError``, whose message names the setting
+        to fix (for a 403 from moderation, it says that this request was refused).
+        """
+        host = self.remote_host
+        rejection = provider_rejection(status, body, host)
+        if rejection is not None:
+            log_provider_rejection(rejection, body)
+            return rejection
+        logger.error(
+            "LLM provider {} error (HTTP {}): {}", host, status, loggable_provider_reply(body)
+        )
+        return LLMGenerationError(f"LLM provider {host} error ({status})")
+
     @staticmethod
     def _remote_allowed() -> bool:
         return not settings.privacy_local_only
@@ -104,11 +180,19 @@ class LLMClient:
             )
 
     def _may_fall_back(self) -> bool:
-        """Whether a failed local call may be retried on OpenRouter."""
+        """Whether a failed local call may be retried on OpenRouter.
+
+        Not without a key or a model: the fallback could only fail, so the local error is
+        the one reported.
+        """
         if self.mode != "hybrid":
             return False
         if not self._remote_allowed():
             logger.warning("Hybrid fallback to OpenRouter skipped: PRIVACY_LOCAL_ONLY=true")
+            return False
+        missing = remote_configuration_error(self.openrouter_api_key, self.remote_model)
+        if missing is not None:
+            logger.warning("Hybrid fallback to the hosted model skipped: {}", missing)
             return False
         return True
 
@@ -336,10 +420,15 @@ class LLMClient:
         max_tokens: int,
         stream: bool,
     ) -> tuple[str, dict[str, Any], dict[str, str], ssl.SSLContext | bool]:
-        """Build URL, payload, headers and SSL option for an OpenRouter chat completion."""
+        """Build URL, payload, headers and SSL option for an OpenRouter chat completion.
+
+        Raises ``LLMNotConfiguredError``, which names the missing setting, without a key or
+        a model.
+        """
         self._ensure_remote_allowed()
-        if not self.openrouter_api_key:
-            raise LLMGenerationError("OpenRouter API key not configured")
+        missing = remote_configuration_error(self.openrouter_api_key, self.remote_model)
+        if missing is not None:
+            raise missing
 
         messages: list[dict[str, str]] = []
         if system_prompt:
@@ -404,9 +493,7 @@ class LLMClient:
                             return str(data["choices"][0]["message"]["content"])
                         else:
                             error_text = await response.text()
-                            raise LLMGenerationError(
-                                f"OpenRouter API error ({response.status}): {error_text}"
-                            )
+                            raise self._remote_error(response.status, error_text)
             except TimeoutError as e:
                 raise LLMTimeoutError(
                     f"The hosted model did not answer within {settings.llm_timeout}s"
@@ -439,9 +526,7 @@ class LLMClient:
                 ) as response:
                     if response.status != 200:
                         error_text = await response.text()
-                        raise LLMGenerationError(
-                            f"OpenRouter API error ({response.status}): {error_text}"
-                        )
+                        raise self._remote_error(response.status, error_text)
 
                     async for line in response.content:
                         line_text = line.decode("utf-8").strip()

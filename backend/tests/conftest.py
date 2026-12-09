@@ -2,9 +2,10 @@
 Pytest configuration and shared fixtures.
 
 Provides:
-- Per-test timeout, rate-limiter, graph-cache and concept-cache isolation (autouse)
+- Per-test timeout, rate-limiter, graph-cache, concept-cache and LLM-probe isolation (autouse)
 - TestClient fixtures for the default app and for explicit development/production apps
 - Mock factories for Neo4j, retrieval, LLM, quiz generation and Cypher QA
+- ``hosted_llm``: LLM_MODE=remote answered by a fake provider behind aiohttp
 """
 
 import ipaddress
@@ -18,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.core.settings import Settings
 from backend.app.main import app, create_app
+from backend.tests.fake_llm_provider import FakeLLMProvider, use_hosted_llm
 
 # API key configured on production-mode test apps (production requires 16+ characters).
 TEST_API_KEY = "test-api-key-for-production"
@@ -163,10 +165,29 @@ def setup_test_env(monkeypatch):
 
     clear_known_concepts_cache()
 
+    # Forget the hosted-model readiness result (and any rejection a test recorded)
+    from backend.app.nlp.llm_probe import remote_llm_probe
+
+    remote_llm_probe.clear()
+
     yield
 
     # Re-enable rate limiting after test
     limiter.enabled = True
+
+
+# ==========================================================================
+# Hosted LLM provider (LLM_MODE=remote)
+# ==========================================================================
+
+
+@pytest.fixture
+def hosted_llm(monkeypatch) -> FakeLLMProvider:
+    """LLM_MODE=remote with a key and a model, answered by a fake provider.
+
+    See ``backend/tests/fake_llm_provider.py``: nothing leaves the process.
+    """
+    return use_hosted_llm(monkeypatch)
 
 
 # ==========================================================================

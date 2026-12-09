@@ -42,6 +42,7 @@ from backend.app.core.rate_limit import (
     rate_limit_exceeded_handler,
 )
 from backend.app.core.settings import Settings, settings
+from backend.app.nlp.llm_probe import check_remote_llm
 
 PROJECT_URL = "https://github.com/MysterionRise/adaptive-knowledge-graph"
 MIN_PRODUCTION_API_KEY_LENGTH = 16
@@ -316,11 +317,23 @@ async def check_opensearch_health() -> ServiceHealth:
         return ServiceHealth(status=ServiceStatus.ERROR, message="OpenSearch unavailable")
 
 
+async def check_remote_llm_health() -> ServiceHealth:
+    """Check the hosted model (LLM_MODE=remote) with the cached readiness probe.
+
+    The message names the setting to fix, never its value (backend/app/nlp/llm_probe.py).
+    """
+    result = await check_remote_llm()
+    return ServiceHealth(
+        status=ServiceStatus(result.status),
+        message=result.message,
+        latency_ms=result.latency_ms,
+    )
+
+
 async def check_ollama_health() -> ServiceHealth:
-    """Check Ollama LLM service connectivity."""
-    # Skip check if not using local LLM
+    """Check the LLM: Ollama in local and hybrid mode, the hosted model in remote mode."""
     if settings.llm_mode == "remote":
-        return ServiceHealth(status=ServiceStatus.OK, message="Using remote LLM (skipped)")
+        return await check_remote_llm_health()
 
     try:
         start = time.perf_counter()
@@ -364,12 +377,16 @@ async def health_ready(response: Response):
     Checks:
     - Neo4j: Graph database connectivity
     - OpenSearch: Vector search connectivity
-    - Ollama: LLM service connectivity (if using local mode)
+    - ollama: the LLM. Ollama and its model in local and hybrid mode. In remote mode, a
+      small request to the hosted model, kept for five minutes (one minute after a
+      failure); an error when no key or model is set or the provider refuses them
+      (HTTP 400, 401, 402, 403 or 404)
 
     Returns:
     - healthy: All services operational
     - degraded: Some services have warnings
-    - unhealthy: Critical services are down
+    - unhealthy (503): Neo4j or OpenSearch is down or, in remote mode, the hosted model
+      cannot be used (the `ollama` message names the setting to fix)
     """
     # Check all services concurrently
     neo4j_health, opensearch_health, ollama_health = await asyncio.gather(
@@ -392,6 +409,10 @@ async def health_ready(response: Response):
     elif any(s == ServiceStatus.ERROR for s in statuses):
         # Neo4j and OpenSearch are critical
         critical_services = ["neo4j", "opensearch"]
+        if settings.llm_mode == "remote":
+            # The hosted model is the only LLM: with a rejected key or model every answer
+            # fails (#353)
+            critical_services.append("ollama")
         if any(services[svc].status == ServiceStatus.ERROR for svc in critical_services):
             overall_status = "unhealthy"
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
