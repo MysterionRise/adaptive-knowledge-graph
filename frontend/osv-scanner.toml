@@ -25,6 +25,12 @@ id = "GHSA-qxr8-q827-836c"
 ignoreUntil = 2027-01-31
 reason = "glob 10.5.0 and 13.0.6 are dev-only dependencies (via jest 30 and tailwindcss 3/sucrase) and are not in the production bundle; the advisory affects 13.0.6, and the fix is only in glob 14, a major the tooling has not adopted; tracked in #279"
 
+# --- glob 10 and 13: a third advisory, fixed only in glob 14; dev-only (#279)
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+ignoreUntil = 2027-01-31
+reason = "glob 10.5.0 and 13.0.6 are dev-only dependencies (via jest 30 and tailwindcss 3/sucrase) and are not in the production bundle; the fix is only in glob 14.0.6, a major the tooling has not adopted; tracked in #279"
+
 # --- minimatch 9 and 10: a second advisory, fixed only in minimatch 11; dev-only (#279)
 [[IgnoredVulns]]
 id = "GHSA-c859-jr93-m5j4"
