@@ -223,6 +223,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A third `glob` advisory in the frontend's dev-only tooling is allowlisted
+  until 2027-01-31
+  ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)).
+  GHSA-c6wh-w8c3-cv3g affects `glob` 10.5.0 and 13.0.6, which come in through
+  jest 30 and tailwindcss 3 (sucrase) and are not in the production bundle; the
+  fix is only in `glob` 14.0.6, a major those tools do not accept yet. The
+  advisory job in CI failed on every branch because of it.
 - Four advisories in the frontend's dev-only tooling, and the allowlist
   follows them again
   ([#279](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/279)):
