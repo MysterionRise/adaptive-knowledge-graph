@@ -509,6 +509,9 @@ class TestAuthenticationGaps:
                 overall_ability=0.8,
                 mastery_levels={"bio": 0.9},
                 updated_at="2024-01-01T00:00:00",
+                # Set explicitly: a MagicMock attribute fails the response model's validation,
+                # and this xfail must fail on its identity assertion, not on serialisation
+                concepts={},
             )
             mock_svc.return_value = mock_service
 
@@ -538,6 +541,11 @@ class TestStudentModelManipulation:
         Rewritten to assert the intended BKT behaviour: mastery is bounded (never
         above 0.99), rises on correct answers and falls on incorrect ones. The rate
         of submissions is limited by the API rate limits, not by the learner model.
+
+        Since #399 (transit 0.02) the five wrong answers take P(known) from 0.99 to about
+        0.027, below the 0.1 mastery floor: mastery shows 0.931, 0.650, 0.214, 0.1, 0.1.
+        So P(known) falls with every wrong answer, and mastery falls until it reaches the
+        floor and then stays there (with transit 0.1 P(known) never went below 0.115).
         """
         from backend.app.core.settings import settings
         from backend.app.student.student_service import StudentService
@@ -566,10 +574,17 @@ class TestStudentModelManipulation:
         )
         assert rising_levels[-1] == pytest.approx(0.99), "Repeated correct answers saturate at 0.99"
         assert falling_levels[0] < rising_levels[-1], "An incorrect answer should lower mastery"
-        assert all(b < a for a, b in zip(falling_levels, falling_levels[1:], strict=False)), (
-            "Each incorrect answer should lower mastery further"
+        falling_p_known = [r.bkt_p_known for r in falling]
+        assert all(p is not None for p in falling_p_known)
+        assert all(b < a for a, b in zip(falling_p_known, falling_p_known[1:], strict=False)), (
+            "Each incorrect answer should lower P(known) further"
         )
+        assert all(b <= a for a, b in zip(falling_levels, falling_levels[1:], strict=False)), (
+            "An incorrect answer must never raise mastery"
+        )
+        assert falling_levels[2] < falling_levels[1] < falling_levels[0]
         assert min(falling_levels) >= StudentService.MIN_MASTERY
+        assert falling_levels[-1] == StudentService.MIN_MASTERY
         assert service.get_profile("cheater").get_mastery("test_concept") <= 0.99
 
     def test_mastery_manipulation_via_arbitrary_concept(self, tmp_path):
@@ -618,6 +633,10 @@ class TestStudentModelManipulation:
                 new_mastery=0.7,
                 target_difficulty="medium",
                 total_attempts=10,
+                # Set explicitly: a MagicMock attribute fails the response model's validation
+                # (mastery_band), and this xfail must fail on its assertion, not on serialisation
+                correct_attempts=8,
+                mastery_band="mastered",
             )
             mock_svc.return_value = mock_service
 
@@ -789,6 +808,8 @@ class TestRateLimitingGaps:
                 target_difficulty="medium",
                 total_attempts=1,
                 bkt_p_known=None,
+                correct_attempts=1,
+                mastery_band="in_progress",
             )
             mock_svc.return_value = mock_service
 

@@ -1,8 +1,15 @@
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import BaseModel
 
 from backend.app.ui_payloads.decisions import DecisionRecordPayload
+
+QUIZ_OPTION_IDS: Final = ("a", "b", "c", "d")
+"""The option ids of every delivered question.
+
+The quiz generator asks for exactly these and rejects a question with other ids or another
+number of options, and the learner model's guess parameter is one over their number.
+"""
 
 
 class QuizOption(BaseModel):

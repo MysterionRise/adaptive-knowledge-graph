@@ -326,6 +326,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Assessment page's "The American Revolution" (the gate asked "American
   Revolution" before) and "The Constitution". A test keeps the file's starters
   equal to those in `frontend/lib/examples.ts`.
+- The mastery estimate no longer drifts upward for a learner who does not
+  improve, and a concept counts as mastered only with evidence
+  ([#399](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/399),
+  [#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)):
+  - **Learning step.** BKT added its learning step (transit 0.1) after every
+    answer, wrong ones included. Simulated learners who answer half of the
+    questions right ended 12 answers at 0.58 on average, where their answers
+    support 0.38. The transit is now 0.02, chosen in a seeded simulation
+    (`backend/tests/test_student_calibration.py`: 400 learners and 12 answers
+    for each accuracy from 0.33 to 0.85, every mean within 0.1 of the level
+    the answers support); it is not fitted to learner data. From the initial
+    0.3, one correct answer now gives 0.615 (was 0.646) and one wrong answer
+    0.1 (was 0.149).
+  - **Parameters.** Slip 0.1 and guess 0.25, one over the four options of a
+    question, are unchanged. A quiz reply whose question has other option ids
+    or another number of options is now invalid (502). The parameters are one
+    constant (`BKT_PARAMETERS`) and no longer stored with each concept; stored
+    profiles still load, and the old keys are dropped on the next answer.
+  - **Band.** The server decides each concept's band (`mastered-v1`):
+    "mastered" needs at least 5 answers, at least 80% of them correct, and a
+    mastery level of at least 0.7, so two correct answers no longer count.
+    `/student/mastery` returns `correct_attempts` and `mastery_band`;
+    `/student/profile` adds `concepts`, with each concept's level, answer
+    counts and band (`mastery_levels` stays). The `/student/mastery`
+    description states the parameters and the real range, [0.1, 0.99] in BKT
+    mode (it said [0.1, 1.0]).
 - Hosted Claude 5.x models through Anthropic's OpenAI-compatible endpoint
   answered every request with HTTP 400 ("`temperature` is deprecated for this
   model"), so answers, quizzes, recommendations and graph queries all failed

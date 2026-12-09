@@ -2,20 +2,26 @@
 Route tests for the /student/* endpoints.
 
 The student service is mocked; these tests cover request validation, the service
-calls the routes make, and error handling.
+calls the routes make, and error handling. ``real_student_service`` serves a real
+StudentService on a temporary SQLite file where a test needs what the service returns.
 """
 
+import re
+from dataclasses import asdict
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from backend.app.core.settings import settings
 from backend.app.main import app
+from backend.app.student import models
 from backend.app.student.models import (
     MasteryUpdateResponse,
     StudentProfileResponse,
     TargetDifficultyResponse,
 )
+from backend.app.student.student_service import StudentService
 
 INVALID_STUDENT_IDS = ["", "has space", "../../etc/passwd", "a" * 65, "semi;colon", "émile"]
 
@@ -25,6 +31,20 @@ def student_service():
     service = MagicMock()
     with patch("backend.app.api.routes.quiz.get_student_service", return_value=service):
         yield service
+
+
+@pytest.fixture
+def real_student_service(tmp_path, monkeypatch):
+    """A real StudentService on a temporary SQLite file, with BKT on (the default)."""
+    monkeypatch.setattr(settings, "student_bkt_enabled", True)
+    service = StudentService(storage_path=tmp_path / "profiles.sqlite3")
+    with patch("backend.app.api.routes.quiz.get_student_service", return_value=service):
+        yield service
+
+
+def _description(path: str, method: str) -> str:
+    """The OpenAPI description of an operation, with its line breaks as single spaces."""
+    return " ".join(app.openapi()["paths"][path][method]["description"].split())
 
 
 def _profile(student_id: str = "default", **mastery: float) -> StudentProfileResponse:
@@ -48,6 +68,8 @@ class TestUpdateMasteryEndpoint:
             target_difficulty="medium",
             total_attempts=1,
             bkt_p_known=0.4839,
+            correct_attempts=1,
+            mastery_band="in_progress",
         )
 
         response = client.post(
@@ -64,6 +86,9 @@ class TestUpdateMasteryEndpoint:
             "target_difficulty": "medium",
             "total_attempts": 1,
             "bkt_p_known": 0.4839,
+            # Added with #350/#399: the answers behind the estimate and the server's band
+            "correct_attempts": 1,
+            "mastery_band": "in_progress",
         }
         student_service.update_mastery.assert_called_once_with(
             concept="Photosynthesis", correct=True, student_id="learner-1.a"
@@ -132,6 +157,52 @@ class TestUpdateMasteryEndpoint:
         assert "Bayesian Knowledge Tracing" in operation["description"]
         assert {"401", "422", "429"} <= set(operation["responses"])
 
+    def test_docs_state_the_bkt_constants(self):
+        """The description gives the parameters in use and the real range (#350, #399).
+
+        It said transit 0.1 and a mastery range of [0.1, 1.0]; in BKT mode the level stays
+        at or below 0.99, and [0.1, 1.0] is the range of the linear mode only.
+        """
+        description = _description("/api/v1/student/mastery", "post")
+
+        for name, value in asdict(models.BKT_PARAMETERS).items():
+            assert f"{name} {value:g}" in description, name
+        assert re.findall(r"transit [\d.]+", description) == ["transit 0.02"]
+        assert "it lies in [0.1, 0.99]" in description
+        assert description.count("[0.1, 1.0]") == 1
+        assert "With BKT disabled" in description.split("[0.1, 1.0]")[0]
+
+    def test_docs_state_the_mastered_rule(self):
+        description = _description("/api/v1/student/mastery", "post")
+        correct, of_answers = models.MASTERED_ACCURACY
+
+        assert models.MASTERY_BAND_POLICY in description
+        assert f"at least {models.MASTERED_MIN_ATTEMPTS} answers" in description
+        assert f"at least {100 * correct // of_answers}% of them correct" in description
+        assert f"a mastery level of at least {models.MASTERY_MASTERED}" in description
+        assert f"a level of at least {models.MASTERY_IN_PROGRESS}" in description
+
+    def test_answers_report_their_evidence_and_band(self, client, real_student_service):
+        """Two correct answers on a fresh concept are not "mastered" (#350).
+
+        The level reaches 0.85, above the 0.7 that the interface called "Mastered"; the band
+        waits for 5 answers, 80% of them correct.
+        """
+        bodies = []
+        for correct in (True, True, True, False, True):
+            response = client.post(
+                "/api/v1/student/mastery",
+                params={"student_id": "learner_350"},
+                json={"concept": "Tariffs", "correct": correct},
+            )
+            assert response.status_code == 200, response.text
+            bodies.append(response.json())
+
+        assert [body["new_mastery"] for body in bodies] == [0.615, 0.855, 0.956, 0.748, 0.916]
+        assert [body["total_attempts"] for body in bodies] == [1, 2, 3, 4, 5]
+        assert [body["correct_attempts"] for body in bodies] == [1, 2, 3, 3, 4]
+        assert [body["mastery_band"] for body in bodies] == ["in_progress"] * 4 + ["mastered"]
+
 
 @pytest.mark.unit
 class TestResetProfileEndpoint:
@@ -183,6 +254,44 @@ class TestReadStudentEndpoints:
         assert response.status_code == 200
         assert response.json()["mastery_levels"] == {"Tariffs": 0.6}
         student_service.get_profile_response.assert_called_once_with("learner_1")
+
+    def test_profile_returns_attempt_counts_per_concept(self, client, real_student_service):
+        """#350: each concept comes with the answers its level rests on, and its band."""
+        answers = {"Tariffs": (True, False, True), "Trade": (True, True)}
+        for concept, results in answers.items():
+            for correct in results:
+                response = client.post(
+                    "/api/v1/student/mastery",
+                    params={"student_id": "learner_350"},
+                    json={"concept": concept, "correct": correct},
+                )
+                assert response.status_code == 200, response.text
+
+        response = client.get("/api/v1/student/profile", params={"student_id": "learner_350"})
+
+        assert response.status_code == 200
+        body = response.json()
+        concepts = body["concepts"]
+        levels = {concept: progress.pop("mastery_level") for concept, progress in concepts.items()}
+        assert levels == body["mastery_levels"]
+        assert concepts == {
+            "Tariffs": {"attempts": 3, "correct_attempts": 2, "mastery_band": "in_progress"},
+            "Trade": {"attempts": 2, "correct_attempts": 2, "mastery_band": "in_progress"},
+        }
+        assert body["mastery_levels"]["Trade"] > 0.7  # the level alone is not enough
+
+    def test_profile_of_a_new_learner_has_no_concepts(self, client, real_student_service):
+        response = client.get("/api/v1/student/profile", params={"student_id": "nobody"})
+
+        assert response.status_code == 200
+        assert response.json()["concepts"] == {}
+        assert response.json()["mastery_levels"] == {}
+
+    def test_profile_docs_describe_the_concepts(self):
+        description = _description("/api/v1/student/profile", "get")
+
+        for field in ("`concepts`", "`attempts`", "`correct_attempts`", "`mastery_band`"):
+            assert field in description, field
 
     @pytest.mark.parametrize("student_id", INVALID_STUDENT_IDS)
     def test_profile_rejects_invalid_student_id(self, client, student_service, student_id):

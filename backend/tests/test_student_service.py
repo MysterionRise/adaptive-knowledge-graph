@@ -805,6 +805,46 @@ class TestGetProfileResponse:
 
         assert resp.student_id == "brand_new_student"
         assert resp.overall_ability == pytest.approx(0.3)
+        assert resp.concepts == {}
+
+    def test_concepts_report_the_answers_and_the_band(self, tmp_path):
+        """Each tracked concept comes with its level, answer counts and band (#350)."""
+        svc = _make_service(tmp_path)
+        profile = svc.get_profile("default")
+        profile.mastery_map = {
+            "Tariffs": ConceptMastery(
+                concept_name="Tariffs", mastery_level=0.92, attempts=6, correct_attempts=5
+            ),
+            "Trade": ConceptMastery(
+                concept_name="Trade", mastery_level=0.95, attempts=2, correct_attempts=2
+            ),
+            "Taxes": ConceptMastery(concept_name="Taxes", mastery_level=0.2, attempts=3),
+        }
+        svc.save_profile(profile)
+
+        resp = svc.get_profile_response("default")
+
+        assert {concept: progress.model_dump() for concept, progress in resp.concepts.items()} == {
+            "Tariffs": {
+                "mastery_level": 0.92,
+                "attempts": 6,
+                "correct_attempts": 5,
+                "mastery_band": "mastered",
+            },
+            "Trade": {
+                "mastery_level": 0.95,
+                "attempts": 2,
+                "correct_attempts": 2,
+                "mastery_band": "in_progress",
+            },
+            "Taxes": {
+                "mastery_level": 0.2,
+                "attempts": 3,
+                "correct_attempts": 0,
+                "mastery_band": "to_learn",
+            },
+        }
+        assert resp.mastery_levels == {"Tariffs": 0.92, "Trade": 0.95, "Taxes": 0.2}
 
 
 # ===========================================================================
@@ -894,24 +934,33 @@ class TestBKTUpdate:
         assert resp.bkt_p_known < 0.3
 
     def test_exact_single_correct_from_default(self, tmp_path):
-        """Verify exact BKT math for one correct answer from P(L)=0.3."""
+        """Verify exact BKT math for one correct answer from P(L)=0.3.
+
+        The transit is 0.02 since #399 (it was 0.1, which gave 0.6461).
+        """
         svc = _make_service(tmp_path)
         resp = svc.update_mastery("topic", correct=True)
 
-        # P(L)=0.3, P(S)=0.1, P(G)=0.25
-        # posterior = 0.3*0.9 / (0.3*0.9 + 0.7*0.25) = 0.27/0.445 ≈ 0.6067
-        # P(L_new) = 0.6067 + (1 - 0.6067)*0.1 ≈ 0.6461
-        assert resp.bkt_p_known == pytest.approx(0.646, abs=0.001)
+        # P(L)=0.3, P(T)=0.02, P(S)=0.1, P(G)=0.25
+        # posterior = 0.3*0.9 / (0.3*0.9 + 0.7*0.25) = 0.27/0.445 = 54/89 ≈ 0.6067
+        # P(L_new) = 54/89 + (35/89)*0.02 = 547/890 ≈ 0.6146
+        assert resp.bkt_p_known == pytest.approx(0.6146, abs=0.0001)
+        assert resp.new_mastery == pytest.approx(0.615, abs=0.001)
 
     def test_exact_single_incorrect_from_default(self, tmp_path):
-        """Verify exact BKT math for one incorrect answer from P(L)=0.3."""
+        """Verify exact BKT math for one incorrect answer from P(L)=0.3.
+
+        With the transit of 0.02 (#399) P(known) falls below the mastery floor, so the
+        mastery level shows 0.1; with the earlier 0.1 it was 0.1486 for both.
+        """
         svc = _make_service(tmp_path)
         resp = svc.update_mastery("topic", correct=False)
 
-        # P(L)=0.3, P(S)=0.1, P(G)=0.25
-        # posterior = 0.3*0.1 / (0.3*0.1 + 0.7*0.75) = 0.03/0.555 ≈ 0.05405
-        # P(L_new) = 0.05405 + (1 - 0.05405)*0.1 ≈ 0.14865
-        assert resp.bkt_p_known == pytest.approx(0.1486, abs=0.001)
+        # P(L)=0.3, P(T)=0.02, P(S)=0.1, P(G)=0.25
+        # posterior = 0.3*0.1 / (0.3*0.1 + 0.7*0.75) = 0.03/0.555 = 2/37 ≈ 0.05405
+        # P(L_new) = 2/37 + (35/37)*0.02 = 27/370 ≈ 0.0730
+        assert resp.bkt_p_known == pytest.approx(0.0730, abs=0.0001)
+        assert resp.new_mastery == pytest.approx(0.1)
 
     def test_convergence_many_correct(self, tmp_path):
         """15 consecutive correct answers should yield P(L) > 0.9."""
@@ -930,7 +979,8 @@ class TestBKTUpdate:
 
         assert resp.bkt_p_known is not None
         # BKT converges rapidly with these parameters; 5 correct → hits 0.99 clamp
-        assert resp.bkt_p_known >= 0.95
+        assert resp.bkt_p_known == pytest.approx(0.99)
+        assert resp.mastery_band == "mastered"
 
     def test_bootstrap_from_existing_mastery(self, tmp_path):
         """bkt_p_known should bootstrap from existing mastery_level."""
@@ -967,19 +1017,70 @@ class TestBKTUpdate:
         assert resp2.bkt_p_known <= 0.99
 
     def test_round_trip_preserves_bkt(self, tmp_path):
-        """BKT fields survive SQLite serialization and reload."""
-        storage = str(tmp_path / "profiles.sqlite3")
-        svc = StudentService(storage_path=storage)
+        """bkt_p_known survives SQLite serialization and reload.
+
+        Since #399 the parameters are BKT_PARAMETERS for every learner, so a row stores
+        P(known) and no parameters (it stored transit 0.1, slip 0.1 and guess 0.25 before).
+        """
+        storage = tmp_path / "profiles.sqlite3"
+        svc = StudentService(storage_path=str(storage))
         svc.update_mastery("topic", correct=True)
 
-        svc2 = StudentService(storage_path=storage)
+        svc2 = StudentService(storage_path=str(storage))
         mastery = svc2.get_profile("default").mastery_map["topic"]
 
         assert mastery.bkt_p_known is not None
-        assert mastery.bkt_p_known == pytest.approx(0.646, abs=0.001)
-        assert mastery.bkt_p_transit == 0.1
-        assert mastery.bkt_p_slip == 0.1
-        assert mastery.bkt_p_guess == 0.25
+        assert mastery.bkt_p_known == pytest.approx(547 / 890)
+        with sqlite3.connect(storage) as conn:
+            (row,) = conn.execute("SELECT profile_json FROM student_profiles").fetchone()
+        stored = json.loads(row)["mastery_map"]["topic"]
+        assert [key for key in stored if key.startswith("bkt_")] == ["bkt_p_known"]
+
+    def test_legacy_row_parameters_are_ignored(self, tmp_path):
+        """A row written before #399 still loads; its stored parameters are not used.
+
+        The row carries transit 0.1, the old default. The answer is applied with
+        BKT_PARAMETERS (547/890 from 0.3, where transit 0.1 gives 115/178), and the
+        rewritten row no longer has the parameter keys.
+        """
+        storage = tmp_path / "profiles.sqlite3"
+        svc = StudentService(storage_path=str(storage))
+        legacy = {
+            "student_id": "default",
+            "mastery_map": {
+                "topic": {
+                    "concept_name": "topic",
+                    "mastery_level": 0.3,
+                    "attempts": 2,
+                    "correct_attempts": 1,
+                    "last_assessed": None,
+                    "bkt_p_known": 0.3,
+                    "bkt_p_transit": 0.1,
+                    "bkt_p_slip": 0.1,
+                    "bkt_p_guess": 0.25,
+                }
+            },
+            "overall_ability": 0.3,
+            "created_at": "2026-11-01T09:00:00",
+            "updated_at": "2026-11-01T09:00:00",
+        }
+        with sqlite3.connect(storage) as conn:
+            conn.execute(
+                "INSERT INTO student_profiles (student_id, profile_json, updated_at) "
+                "VALUES (?, ?, ?)",
+                ("default", json.dumps(legacy), legacy["updated_at"]),
+            )
+
+        assert svc.get_profile("default").mastery_map["topic"].attempts == 2
+        resp = svc.update_mastery("topic", correct=True)
+
+        assert resp.bkt_p_known == pytest.approx(round(547 / 890, 4))
+        assert resp.bkt_p_known != pytest.approx(round(115 / 178, 4))
+        assert (resp.total_attempts, resp.correct_attempts) == (3, 2)
+        with sqlite3.connect(storage) as conn:
+            (row,) = conn.execute("SELECT profile_json FROM student_profiles").fetchone()
+        stored = json.loads(row)["mastery_map"]["topic"]
+        assert [key for key in stored if key.startswith("bkt_")] == ["bkt_p_known"]
 
     def test_response_includes_bkt_p_known(self, tmp_path):
         svc = _make_service(tmp_path)
@@ -989,12 +1090,31 @@ class TestBKTUpdate:
         assert isinstance(resp.bkt_p_known, float)
 
     def test_mastery_level_maps_from_bkt(self, tmp_path):
-        """mastery_level should be clamped to [0.1, 1.0] from bkt_p_known."""
+        """mastery_level is bkt_p_known with a floor of 0.1, so it lies in [0.1, 0.99]."""
         svc = _make_service(tmp_path)
-        resp = svc.update_mastery("topic", correct=True)
+        for correct in [True] * 8 + [False] * 8:
+            resp = svc.update_mastery("topic", correct=correct)
 
-        assert resp.new_mastery >= 0.1
-        assert resp.new_mastery <= 1.0
+            assert resp.bkt_p_known is not None
+            assert resp.new_mastery == pytest.approx(max(0.1, resp.bkt_p_known), abs=0.001)
+            assert 0.1 <= resp.new_mastery <= 0.99
+
+    def test_response_reports_the_evidence_and_the_band(self, tmp_path):
+        """Two correct answers reach 0.85 but are not "mastered" (#350): 5 answers are needed."""
+        svc = _make_service(tmp_path)
+        answers = [True, True, True, False, True]
+        responses = [svc.update_mastery("topic", correct=correct) for correct in answers]
+
+        assert [r.new_mastery for r in responses] == [0.615, 0.855, 0.956, 0.748, 0.916]
+        assert [r.total_attempts for r in responses] == [1, 2, 3, 4, 5]
+        assert [r.correct_attempts for r in responses] == [1, 2, 3, 3, 4]
+        assert [r.mastery_band for r in responses] == [
+            "in_progress",
+            "in_progress",
+            "in_progress",
+            "in_progress",
+            "mastered",
+        ]
 
 
 # ===========================================================================
