@@ -9,6 +9,7 @@ Tests cover:
 - Edge cases: no concepts, no Neo4j, extraction failure
 - Per-subject known-concept cache, and concurrent requests for different subjects
 - A reproducible expansion order across processes
+- A hung Neo4j: lookups give up at their deadline and the request reports "failed" (#352)
 """
 
 import json
@@ -16,15 +17,18 @@ import os
 import subprocess
 import sys
 import threading
-from unittest.mock import MagicMock, patch
+import time
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 import backend.app.nlp.concept_extractor as concept_extractor_module
 import backend.app.rag.kg_expansion as kg_expansion_module
+from backend.app.core.settings import settings
+from backend.app.kg.neo4j_adapter import Neo4jAdapter
 from backend.app.nlp.concept_extractor import ConceptExtractor, ConceptMatch
 from backend.app.nlp.lexicon import ConceptLexicon
-from backend.app.rag.kg_expansion import KGExpander
+from backend.app.rag.kg_expansion import KGExpander, KGLookupTimeout, _call_with_deadline
 
 
 @pytest.mark.unit
@@ -683,3 +687,307 @@ class TestConcurrentSubjects:
         assert results == {"us_history": ["Stamp Act"], "economics": ["Inflation"]}
         assert not barrier.broken  # both requests really were in extraction together
         assert extractor.known_concepts == set()  # the shared extractor was not mutated
+
+
+# ==========================================================================
+# A hung Neo4j (#352)
+# ==========================================================================
+
+ASK = "backend.app.api.routes.ask"
+# A simulated Neo4j hang ends after this long at the latest. The code under test must give up
+# long before; each test releases its hang at the end, so a passing test never waits this long.
+HANG_SECONDS = 2.0
+TIMEOUT_SECONDS = 0.2  # RAG_KG_EXPANSION_TIMEOUT_SECONDS in these tests
+QUESTION = "How did the Homestead Act encourage settlement of the West?"
+CONCEPT_NAMES = ("Homestead Act", "Great Plains")
+
+
+class _Hang:
+    """Stands in for a paused Neo4j: a call blocks until released (at most HANG_SECONDS)."""
+
+    def __init__(self) -> None:
+        self._released = threading.Event()
+
+    def __call__(self, *args, **kwargs) -> None:
+        self._released.wait(timeout=HANG_SECONDS)
+
+    def release(self) -> None:
+        self._released.set()
+
+
+@pytest.fixture
+def hang():
+    neo4j = _Hang()
+    yield neo4j
+    neo4j.release()
+    for thread in threading.enumerate():
+        if thread.name == "kg-lookup":
+            thread.join(timeout=HANG_SECONDS)
+
+
+@pytest.fixture
+def short_timeout(monkeypatch):
+    monkeypatch.setattr(settings, "rag_kg_expansion_timeout_seconds", TIMEOUT_SECONDS)
+
+
+def _graph(hang=None, *, hang_lexicon=False, hang_neighbours=False):
+    """``session.run`` for a us_history graph; its name load or neighbour lookups can hang."""
+
+    def run(query, **params):
+        if "RELATED|PREREQ" in query:  # query_concept_neighbors
+            if hang_neighbours:
+                hang()
+            return [{"name": "Railroads", "weight": 0.4, "edges": ["RELATED"]}]
+        if hang_lexicon:  # get_concept_aliases
+            hang()
+        return [{"name": name, "aliases": []} for name in CONCEPT_NAMES]
+
+    return run
+
+
+def _adapter_with_session(run) -> tuple[Neo4jAdapter, MagicMock]:
+    """A real us_history adapter whose Neo4j session answers with ``run(query, **params)``."""
+    adapter = Neo4jAdapter(uri="bolt://neo4j.test:7687", label_prefix="us_history")
+    session = MagicMock()
+    session.run.side_effect = run
+    adapter.driver = MagicMock()
+    adapter.driver.session.return_value.__enter__.return_value = session
+    return adapter, session
+
+
+def _neighbour_lookups(session: MagicMock) -> int:
+    return sum("RELATED|PREREQ" in call.args[0] for call in session.run.call_args_list)
+
+
+def _llm() -> AsyncMock:
+    llm = AsyncMock()
+    llm.model_name = "test-model"
+    llm.answer_question.return_value = {"answer": "It offered free land.", "model": "test-model"}
+
+    async def tokens(*args, **kwargs):
+        yield "It offered free land."
+
+    llm.answer_question_stream = tokens
+    return llm
+
+
+def _kg_status(response) -> str:
+    if response.headers["content-type"].startswith("text/event-stream"):
+        metadata = json.loads(response.text.split("\n\n")[0].removeprefix("data: "))
+        assert metadata["type"] == "metadata"
+        return metadata["kg_expansion_status"]
+    return response.json()["kg_expansion_status"]
+
+
+def _raise(error: Exception):
+    def call():
+        raise error
+
+    return call
+
+
+@pytest.mark.unit
+class TestHungNeo4j:
+    """KG expansion gives up on a Neo4j that does not answer, and the request continues."""
+
+    def test_a_hanging_session_fails_the_lookups_at_the_deadline(self, hang, short_timeout):
+        adapter, session = _adapter_with_session(_graph(hang, hang_neighbours=True))
+        expander = KGExpander(extraction_strategy="simple", subject_id="us_history")
+        expander.neo4j_adapter = adapter
+
+        start = time.monotonic()
+        result = expander.expand_query(
+            "Did the Homestead Act settle the Great Plains?", set(CONCEPT_NAMES)
+        )
+        elapsed = time.monotonic() - start
+
+        assert sorted(result["extracted_concepts"]) == sorted(CONCEPT_NAMES)
+        # The lookup that hung, and the next one, which is not sent to a Neo4j that hangs
+        assert result["failed_lookups"] == 2
+        assert _neighbour_lookups(session) == 1
+        assert result["related_concepts"] == []
+        assert elapsed < HANG_SECONDS / 2
+
+    def test_each_lookup_has_its_own_deadline(self, monkeypatch):
+        """Slow lookups that each answer in time are used, even if together they take longer.
+
+        The first lookups after a Neo4j restart are slow (query planning), so one question's
+        lookups do not share a single deadline.
+        """
+        monkeypatch.setattr(settings, "rag_kg_expansion_timeout_seconds", 0.5)
+        answer = _graph()
+
+        def slow(query, **params):
+            time.sleep(0.3)  # within the deadline; two of them are not
+            return answer(query, **params)
+
+        expander = KGExpander(extraction_strategy="simple", subject_id="us_history")
+        expander.neo4j_adapter, _ = _adapter_with_session(slow)
+
+        result = expander.expand_query(
+            "Did the Homestead Act settle the Great Plains?", set(CONCEPT_NAMES)
+        )
+
+        assert result["failed_lookups"] == 0
+        assert result["related_concepts"] == ["Railroads"]
+
+    @pytest.mark.parametrize("hung", ["lexicon", "neighbours"])
+    @pytest.mark.parametrize("endpoint", ["/api/v1/retrieve", "/api/v1/ask", "/api/v1/ask/stream"])
+    def test_requests_continue_without_the_graph(
+        self, client, mock_retriever, monkeypatch, hang, short_timeout, endpoint, hung
+    ):
+        adapter, session = _adapter_with_session(
+            _graph(hang, hang_lexicon=hung == "lexicon", hang_neighbours=hung == "neighbours")
+        )
+        extractor = ConceptExtractor()
+        extractor._spacy_unavailable = True  # YAKE only: no model load inside the timed request
+        monkeypatch.setattr(concept_extractor_module, "_concept_extractor", extractor)
+        kg_expansion_module.clear_kg_expanders()
+        try:
+            with (
+                patch("backend.app.rag.kg_expansion.get_neo4j_adapter", return_value=adapter),
+                patch(f"{ASK}.get_retriever", return_value=mock_retriever),
+                patch(f"{ASK}.get_llm_client", return_value=_llm()),
+            ):
+                start = time.monotonic()
+                response = client.post(
+                    endpoint,
+                    json={
+                        "question": QUESTION,
+                        "subject": "us_history",
+                        "use_window_retrieval": False,
+                    },
+                )
+                elapsed = time.monotonic() - start
+        finally:
+            kg_expansion_module.clear_kg_expanders()
+
+        assert response.status_code == 200
+        assert _kg_status(response) == "failed"
+        assert elapsed < HANG_SECONDS / 2  # gave up at the deadline, not when Neo4j answered
+        mock_retriever.retrieve.assert_called_once()  # and retrieved without the graph
+        if hung == "lexicon":
+            assert _neighbour_lookups(session) == 0  # no concept names, nothing to look up
+
+    def test_a_hung_concept_load_is_empty_and_not_cached(self, hang, short_timeout):
+        neo4j = {"paused": True}
+        answer = _graph()
+
+        def run(query, **params):
+            if neo4j["paused"]:
+                hang()
+            return answer(query, **params)
+
+        adapter, _ = _adapter_with_session(run)
+        with patch("backend.app.rag.kg_expansion.get_neo4j_adapter", return_value=adapter):
+            start = time.monotonic()
+            assert len(kg_expansion_module.get_known_concepts("us_history")) == 0
+            assert time.monotonic() - start < HANG_SECONDS / 2
+
+            neo4j["paused"] = False  # the next request finds Neo4j answering again
+            assert kg_expansion_module.get_known_concepts("us_history") == set(CONCEPT_NAMES)
+
+    def test_a_hung_connect_fails_the_concept_load(self, hang, short_timeout):
+        """The first request of a process connects; a Neo4j that does not answer fails it."""
+        adapter = MagicMock()
+        adapter.get_concept_aliases.return_value = {"Homestead Act": []}
+
+        def connect(subject_id):
+            hang()
+            return adapter
+
+        with patch("backend.app.rag.kg_expansion.get_neo4j_adapter", side_effect=connect):
+            start = time.monotonic()
+            lexicon = kg_expansion_module.get_concept_lexicon_from_neo4j("us_history")
+            elapsed = time.monotonic() - start
+
+        assert len(lexicon) == 0
+        assert elapsed < HANG_SECONDS / 2
+        adapter.get_concept_aliases.assert_not_called()
+
+    def test_a_names_reload_waits_one_deadline_when_workers_are_busy(self, hang, monkeypatch):
+        """A connected adapter is used directly, so the reload is one call with one deadline."""
+        timeout = 0.5
+        monkeypatch.setattr(settings, "rag_kg_expansion_timeout_seconds", timeout)
+        monkeypatch.setattr(kg_expansion_module, "_lookup_workers", threading.BoundedSemaphore(1))
+        adapter, _ = _adapter_with_session(_graph(hang, hang_lexicon=True))
+        busy = threading.Event()
+
+        def new_connection_to_a_paused_neo4j():
+            busy.set()
+            time.sleep(0.3)  # ends at the driver's connection timeout and frees the worker
+
+        holder = threading.Thread(
+            target=_call_with_deadline, args=(new_connection_to_a_paused_neo4j, 1.0, "busy")
+        )
+        holder.start()
+        assert busy.wait(timeout=HANG_SECONDS)  # the only worker is taken
+        with (
+            patch("backend.app.rag.kg_expansion.connected_neo4j_adapter", return_value=adapter),
+            patch("backend.app.rag.kg_expansion.get_neo4j_adapter") as factory,
+        ):
+            start = time.monotonic()
+            lexicon = kg_expansion_module.get_concept_lexicon_from_neo4j("us_history")
+            elapsed = time.monotonic() - start
+        holder.join(timeout=HANG_SECONDS)
+
+        assert len(lexicon) == 0
+        # Not a wait for a worker to "connect" and then a whole deadline for the names
+        assert elapsed < timeout + 0.15
+        factory.assert_not_called()
+
+    def test_requests_queued_behind_a_hung_load_fail_with_it(self, hang, monkeypatch):
+        timeout = 0.5
+        monkeypatch.setattr(settings, "rag_kg_expansion_timeout_seconds", timeout)
+        loading = threading.Event()
+
+        def run(query, **params):
+            loading.set()
+            hang()
+            return []
+
+        adapter, session = _adapter_with_session(run)
+        with patch("backend.app.rag.kg_expansion.get_neo4j_adapter", return_value=adapter):
+            first = threading.Thread(
+                target=kg_expansion_module.get_known_concepts, args=("us_history",)
+            )
+            first.start()
+            assert loading.wait(timeout=HANG_SECONDS)  # the first request is loading the names
+            start = time.monotonic()
+            second = kg_expansion_module.get_known_concepts("us_history")
+            elapsed = time.monotonic() - start
+            first.join(timeout=HANG_SECONDS * 2)
+
+        assert len(second) == 0
+        # It ended when the first load gave up, without a second wait for Neo4j
+        assert elapsed < timeout + 0.25
+        assert session.run.call_count == 1
+
+    def test_hung_workers_are_capped(self, hang, monkeypatch):
+        monkeypatch.setattr(kg_expansion_module, "MAX_LOOKUP_WORKERS", 2)
+        monkeypatch.setattr(kg_expansion_module, "_lookup_workers", threading.BoundedSemaphore(2))
+
+        def workers() -> set[threading.Thread]:
+            return {t for t in threading.enumerate() if t.name == "kg-lookup" and t.is_alive()}
+
+        before = workers()
+        for _ in range(2):
+            with pytest.raises(KGLookupTimeout, match="did not answer"):
+                _call_with_deadline(hang, 0.1, "lookup")
+        with pytest.raises(KGLookupTimeout, match="all 2 lookup workers"):
+            _call_with_deadline(hang, 0.1, "lookup")
+        assert len(workers() - before) == 2  # the third call started no thread
+
+        hang.release()  # Neo4j answers: the workers finish and free their places
+        for thread in workers() - before:
+            thread.join(timeout=HANG_SECONDS)
+        assert _call_with_deadline(lambda: "answer", 1.0, "lookup") == "answer"
+
+    def test_call_results_and_errors_pass_through(self):
+        assert _call_with_deadline(lambda: ["Tea Act"], 1.0, "lookup") == ["Tea Act"]
+        with pytest.raises(RuntimeError, match="Neo4j down"):
+            _call_with_deadline(_raise(RuntimeError("Neo4j down")), 1.0, "lookup")
+        # The call's own timeout (a socket read timeout, say) is not reported as the deadline
+        with pytest.raises(TimeoutError) as raised:
+            _call_with_deadline(_raise(TimeoutError("timed out")), 1.0, "lookup")
+        assert not isinstance(raised.value, KGLookupTimeout)

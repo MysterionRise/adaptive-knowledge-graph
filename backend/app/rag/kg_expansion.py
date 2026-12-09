@@ -14,23 +14,85 @@ How it works:
 A subject's concept lexicon (names and aliases) is cached per subject
 (``get_known_concepts``) and passed to the shared extractor on each call, so
 concurrent requests for different subjects never see each other's concepts.
+
+Neo4j calls run under a deadline (RAG_KG_EXPANSION_TIMEOUT_SECONDS, #352): a
+Neo4j that does not answer in time counts as a failed lookup, and the request
+continues without the graph.
 """
 
+import contextvars
 import threading
 import time
-from collections.abc import Set
-from typing import Any, Literal
+from collections.abc import Callable, Set
+from concurrent.futures import Future, wait
+from functools import partial
+from typing import Any, Literal, TypeVar
 
 from loguru import logger
 
 from backend.app.core.settings import settings
 from backend.app.core.subjects import get_subject
-from backend.app.kg.neo4j_adapter import Neo4jAdapter, get_neo4j_adapter
+from backend.app.kg.neo4j_adapter import Neo4jAdapter, connected_neo4j_adapter, get_neo4j_adapter
 from backend.app.nlp.lexicon import ConceptLexicon, Resolution, lexicon_for
 from backend.app.rag.trace import NO_TRACE, RetrievalTrace
 
 # Concepts taken from one question at most
 MAX_QUERY_CONCEPTS = 5
+
+T = TypeVar("T")
+
+
+class KGLookupTimeout(TimeoutError):
+    """A Neo4j call for KG expansion did not finish before its deadline (#352)."""
+
+
+# The Neo4j driver has no client-side read timeout: a query on an open connection waits as
+# long as the server does (a paused or hung Neo4j, #352). So each call runs in a worker
+# thread and the request stops waiting at its deadline. A worker that outlives the deadline
+# stays blocked until its socket returns (Neo4j answers or the connection breaks), so at most
+# MAX_LOOKUP_WORKERS run at once. A call that finds them all busy waits for one within its own
+# deadline and then fails, instead of starting another thread. There is no server-side
+# transaction timeout (Query(timeout=...)): it cannot fire while the server is paused, which
+# is what the deadline is for. So a query that outlives its deadline on a server that still
+# answers keeps running there, and keeps its worker, until it ends.
+MAX_LOOKUP_WORKERS = 8
+_lookup_workers = threading.BoundedSemaphore(MAX_LOOKUP_WORKERS)
+
+
+def _call_with_deadline(call: Callable[[], T], timeout: float, what: str) -> T:
+    """Run ``call()`` in a worker thread and wait at most ``timeout`` seconds for it.
+
+    Raises KGLookupTimeout when the time runs out (the late result is discarded) and
+    re-raises the call's own exceptions.
+    """
+    deadline = time.monotonic() + timeout
+    if timeout <= 0:
+        raise KGLookupTimeout(f"{what}: no time left")
+    workers = _lookup_workers  # the worker releases the semaphore it took
+    if not workers.acquire(timeout=timeout):
+        raise KGLookupTimeout(
+            f"{what}: all {MAX_LOOKUP_WORKERS} lookup workers are still waiting for Neo4j"
+        )
+    future: Future[T] = Future()
+    context = contextvars.copy_context()
+
+    def work() -> None:
+        try:
+            future.set_result(context.run(call))
+        except BaseException as e:  # handed to the waiting request
+            future.set_exception(e)
+        finally:
+            workers.release()
+
+    try:
+        threading.Thread(target=work, name="kg-lookup", daemon=True).start()
+    except BaseException:
+        workers.release()
+        raise
+    done, _ = wait([future], timeout=max(0.0, deadline - time.monotonic()))
+    if not done:
+        raise KGLookupTimeout(f"{what}: Neo4j did not answer within {timeout:.1f}s")
+    return future.result()
 
 
 def resolved_term(
@@ -235,18 +297,29 @@ class KGExpander:
         ``source`` (that concept), ``edges`` and ``provenance`` (the strongest path's edge
         types and their provenance) and ``weight`` (its association score). The concepts
         themselves are left out.
+
+        Each lookup waits at most RAG_KG_EXPANSION_TIMEOUT_SECONDS (#352). After one runs
+        out of time, the remaining lookups are not sent and count as failed too.
         """
-        if not self.neo4j_adapter:
+        adapter = self.neo4j_adapter
+        if not adapter:
             logger.warning("Neo4j not connected, cannot expand with KG")
             return [], len(concepts)
 
         found: dict[str, dict[str, Any]] = {}
         failures = 0
-        for concept in concepts:
+        for index, concept in enumerate(concepts):
             try:
-                neighbours = self.neo4j_adapter.query_concept_neighbors(
-                    concept, max_hops=self.max_hops
+                neighbours = _call_with_deadline(
+                    partial(adapter.query_concept_neighbors, concept, max_hops=self.max_hops),
+                    settings.rag_kg_expansion_timeout_seconds,
+                    f"neighbours of '{concept}'",
                 )
+            except KGLookupTimeout as e:
+                # Neo4j is not answering, and the remaining lookups would wait for it too
+                failures += len(concepts) - index
+                logger.warning(f"KG expansion stopped: {e}")
+                break
             except Exception as e:
                 failures += 1
                 logger.warning(f"Failed to expand concept '{concept}': {e}")
@@ -287,7 +360,7 @@ class KGExpander:
             neighbours), related_concepts (their graph neighbours, in Neo4j's order),
             expanded_query (the keyword-channel text: the question plus expanded_concepts),
             resolved_terms (each span of the question and what it resolved to, #212),
-            expansion_count and failed_lookups (graph lookups that raised)
+            expansion_count and failed_lookups (graph lookups that raised or ran out of time)
         """
         # Extract concepts from query
         with trace.stage("resolve") as stage:
@@ -360,9 +433,21 @@ def get_kg_expander(subject_id: str | None = None) -> KGExpander:
 
 
 def get_concept_lexicon_from_neo4j(subject_id: str | None = None) -> ConceptLexicon:
-    """A subject's concept names and stored aliases (empty if Neo4j is unavailable)."""
+    """A subject's concept names and stored aliases (empty if Neo4j is unavailable).
+
+    Connecting (the first time) and loading the names each wait at most
+    RAG_KG_EXPANSION_TIMEOUT_SECONDS; past it Neo4j counts as unavailable (#352).
+    A connected adapter is used directly, so only the names load waits for Neo4j.
+    """
+    timeout = settings.rag_kg_expansion_timeout_seconds
+    subject = subject_id or "the default subject"
     try:
-        return ConceptLexicon(get_neo4j_adapter(subject_id).get_concept_aliases())
+        adapter = connected_neo4j_adapter(subject_id) or _call_with_deadline(
+            partial(get_neo4j_adapter, subject_id), timeout, f"connecting for {subject}"
+        )
+        return ConceptLexicon(
+            _call_with_deadline(adapter.get_concept_aliases, timeout, f"concept names of {subject}")
+        )
     except Exception as e:
         logger.error(f"Failed to load concepts from Neo4j: {e}")
         return ConceptLexicon({})
@@ -387,6 +472,11 @@ def get_known_concepts(subject_id: str | None = None) -> ConceptLexicon:
     result (Neo4j unavailable or the subject not seeded yet) is not cached, so
     the next request tries again.
 
+    A request that waited for another request's load takes its outcome: when that
+    load came back empty, it does not ask Neo4j again. So requests queued behind a
+    hung Neo4j fail together when the first load gives up (#352), instead of each
+    waiting for its own deadline in turn.
+
     Args:
         subject_id: Subject identifier (None = default_subject from config/subjects.yaml)
 
@@ -402,11 +492,16 @@ def get_known_concepts(subject_id: str | None = None) -> ConceptLexicon:
     with _known_concepts_registry_lock:
         lock = _known_concepts_locks.setdefault(resolved_id, threading.Lock())
 
-    with lock:
+    waited = not lock.acquire(blocking=False)
+    if waited:
+        lock.acquire()  # the holder's Neo4j calls have deadlines, so this wait ends too
+    try:
         # Another request may have loaded the subject while this one waited.
         cached = _known_concepts_cache.get(resolved_id)
         if cached is not None and time.monotonic() - cached[0] < KNOWN_CONCEPTS_CACHE_TTL_SECONDS:
             return cached[1]
+        if waited:
+            return ConceptLexicon({})  # the load this request waited for came back empty
 
         concepts = get_concept_lexicon_from_neo4j(resolved_id)
         if concepts:
@@ -416,6 +511,8 @@ def get_known_concepts(subject_id: str | None = None) -> ConceptLexicon:
                 f"for subject {resolved_id}"
             )
         return concepts
+    finally:
+        lock.release()
 
 
 def clear_known_concepts_cache() -> None:

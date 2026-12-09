@@ -22,7 +22,10 @@ cases (backend/app/core/eval_attribution.py).
 
 Requests are paced to the API's /api/v1/ask rate limit (default 10/minute, so about one
 request every 6.25 s; every case asks twice, with and without KG expansion) and HTTP 429
-responses are retried, honouring Retry-After.
+responses are retried, honouring Retry-After. Before the cases, unscored /api/v1/retrieve
+requests warm each subject's KG expansion, so that a Neo4j still cold after a restart does
+not make the first case report kg_expansion_status "failed" (#352); the report records them
+as "warmup".
 
 Usage:
     poetry run python scripts/evaluate_rag.py
@@ -480,6 +483,83 @@ def _ask(
     }
 
 
+# After a Neo4j restart, a subject's first Neo4j calls are slow while Neo4j's caches are cold:
+# the first neighbour lookup took up to 5.5 s on a busy host, past the API's deadline for each
+# Neo4j call (RAG_KG_EXPANSION_TIMEOUT_SECONDS, default 4). That request then reports
+# kg_expansion_status "failed", which makes the whole run invalid (#352). So each subject is
+# warmed before the cases, with requests that are recorded but never scored. After a failed
+# try the warm-up waits WARMUP_RETRY_WAIT_SECONDS, longer than the default deadline, so the
+# Neo4j call the API stopped waiting for can finish before the next try.
+WARMUP_TRIES_PER_SUBJECT = 4
+WARMUP_RETRY_WAIT_SECONDS = 5.0
+
+
+def _warm_up(
+    client: httpx.Client,
+    api_url: str,
+    cases: list[dict[str, Any]],
+    pacer: Pacer | None = None,
+    max_retries: int = 5,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[dict[str, Any]]:
+    """Warm KG expansion for each subject of ``cases`` with unscored ``/api/v1/retrieve`` calls.
+
+    A subject is warm once a request reports kg_expansion_status ``ok``: its concept names
+    loaded and its neighbour lookups ran. After ``failed`` the same question is asked again,
+    after a wait; after ``empty`` (no concept recognised, so no lookup ran) the subject's next
+    question is asked. A subject gets at most WARMUP_TRIES_PER_SUBJECT requests. Any other
+    outcome (an error, ``disabled``) ends its warm-up, since asking again would not help; the
+    cases then report it. Returns one record per request.
+    """
+    by_subject: dict[str, list[dict[str, Any]]] = {}
+    for case in cases:
+        by_subject.setdefault(case["subject"], []).append(case)
+
+    tries: list[dict[str, Any]] = []
+    for subject, subject_cases in by_subject.items():
+        index = 0
+        for attempt in range(1, WARMUP_TRIES_PER_SUBJECT + 1):
+            case = subject_cases[index]
+            result = _ask(client, api_url, case, True, pacer, max_retries, retrieval_only=True)
+            status = result.get("kg_expansion_status")
+            tries.append(
+                {
+                    "subject": subject,
+                    "case_id": case["id"],
+                    "status_code": result.get("status_code"),
+                    "latency_ms": result.get("latency_ms"),
+                    "kg_expansion_status": status,
+                }
+            )
+            print(
+                f"[warm-up] {subject} ({case['id']}): {result.get('status_code')} "
+                f"({result.get('latency_ms')}ms, {status})",
+                flush=True,
+            )
+            if result.get("status_code") != 200 or status not in ("failed", "empty"):
+                break
+            if status == "empty":
+                if index + 1 == len(subject_cases):
+                    break
+                index += 1
+            elif attempt < WARMUP_TRIES_PER_SUBJECT:
+                sleep(WARMUP_RETRY_WAIT_SECONDS)
+    return tries
+
+
+def _warmup_line(warmup: list[dict[str, Any]]) -> str | None:
+    """One Markdown line with each subject's warm-up outcomes, or None without a warm-up."""
+    outcomes: dict[str, list[str]] = {}
+    for attempt in warmup:
+        outcome = attempt.get("kg_expansion_status") or attempt.get("status_code") or "no answer"
+        outcomes.setdefault(str(attempt.get("subject")), []).append(str(outcome))
+    if not outcomes:
+        return None
+    return "Warm-up (unscored `/api/v1/retrieve`): " + "; ".join(
+        f"`{subject}` {', '.join(results)}" for subject, results in outcomes.items()
+    )
+
+
 # The per-mode fields the scorer computes from the answer and sources; everything else in a
 # mode result (status, latency, the answer and sources themselves) is what the API returned.
 SCORED_FIELDS = (
@@ -876,6 +956,9 @@ def _write_markdown(report_path: Path, report: dict[str, Any]) -> None:
             f"limit `{run_config.get('limit')}`"
             + (f", unavailable subjects skipped `{', '.join(skipped)}`" if skipped else "")
         )
+    warmup = _warmup_line(report.get("warmup") or [])
+    if warmup:
+        lines.append(warmup)
     reasons = (report.get("validity") or {}).get("reasons") or []
     if reasons:
         lines.extend(["", "## Validity", ""])
@@ -1244,6 +1327,7 @@ def main() -> None:
             f"{api_url}, at most one request every {delay:.2f}s",
             flush=True,
         )
+        warmup = _warm_up(client, api_url, cases, pacer, args.max_retries)
 
         results: list[dict[str, Any]] = []
         for index, case in enumerate(cases, start=1):
@@ -1334,6 +1418,7 @@ def main() -> None:
             "skipped_subjects": skipped_subjects,
             "partial": bool(subjects) or args.limit is not None or bool(skipped_subjects),
         },
+        "warmup": warmup,
         "summary": {},
         "results": results,
     }
