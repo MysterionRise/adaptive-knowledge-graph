@@ -229,6 +229,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   conversation, and the demo scripts call their second chat question a second
   question from the same chapter, not a follow-up. The chat still sends only
   the question and its settings.
+- Compare and Demo Status no longer present KG expansion as the better side
+  ([#357](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/357),
+  [#360](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/360)):
+  - **Compare.** The two answers sit in matching cards, "KG expansion on" and
+    "KG expansion off", with no green accent or icon on one side only; the
+    page is now "KG Expansion On and Off". The explainer is shown before the
+    first question: the two answers often cite the same passages, and Demo
+    Status (linked) shows how often KG expansion helped, made no difference or
+    hurt.
+  - **Demo Status.** Latest Evaluation names the model that answered the
+    evaluation, its LLM mode and the date. When this server answers with another
+    model, it warns that the results are the evaluated model's (a warning on the
+    page; the demo gate does not compare models). Each difference reads in words
+    ("KG lower by 10.2 pp") with both modes' counts ("KG 35 of 49 (71%) vs plain
+    40 of 49 (82%)"), refusal and injection rates carry their counts ("3 of 4"),
+    and the card adds the per-case outcomes ("Same on 40, KG better on 2, worse
+    on 7") for each metric with pairs, and the report's claim when it has one.
+  - **API.** `latest_eval` in `/api/v1/demo/status` adds `model`, `llm_mode`,
+    `answering_model`, per-mode `{hits, cases, rate}` for citation hit,
+    unsupported refusal and prompt-injection resistance (counted from the
+    report's per-case results), `kg_mrr_avg`, `plain_mrr_avg`, `paired` and
+    `claim`. The existing fields are unchanged.
+  - **Demo guides.** The 30-minute script no longer says the evaluation
+    evidence is the same with a hosted model: citation hit rate and MRR
+    measure retrieval, but the refusal and prompt-injection rates describe the
+    local model's answers.
 
 ### Fixed
 

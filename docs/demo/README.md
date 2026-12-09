@@ -23,7 +23,7 @@ follow the [Quickstart](../../README.md#quickstart).
 | Grounded tutoring | KG-aware answers with citations, source snippets, the graph concepts used and related, and streaming |
 | Knowledge graph | Neo4j concepts and modules with prerequisite, related-concept and coverage edges |
 | Retrieval | OpenSearch hybrid BM25 + vector retrieval with an optional reranker |
-| Local-first LLM | Ollama by default; with `PRIVACY_LOCAL_ONLY=true` remote providers cannot be used. A hosted model (`LLM_MODE=remote`, `PRIVACY_LOCAL_ONLY=false`, `OPENROUTER_BASE_URL` pointing at any OpenAI-compatible endpoint) shows on `/demo-status` as the model that answers; the evaluation evidence is still produced in local mode |
+| Local-first LLM | Ollama by default; with `PRIVACY_LOCAL_ONLY=true` remote providers cannot be used. A hosted model (`LLM_MODE=remote`, `PRIVACY_LOCAL_ONLY=false`, `OPENROUTER_BASE_URL` pointing at any OpenAI-compatible endpoint) shows on `/demo-status` as the model that answers; the evaluation evidence is still produced in local mode and describes the local model, which `/demo-status` points out |
 | Quiz practice | LLM-generated quizzes, synthetic mastery state, a target difficulty band requested by prompt, and recommendations. Neither the delivered difficulty nor the mastery estimate is validated, so the demo scripts do not present it as adaptive; the interface still labels the mode "Adaptive" ([docs/adaptivity/README.md](../adaptivity/README.md)) |
 | Demo operations | `/demo-status` page, strict `make demo-client-check`, reset script, Node version pinned in `.node-version` |
 | Evaluation | 53 OpenStax golden cases comparing KG-expanded retrieval with plain retrieval |
@@ -78,7 +78,9 @@ pull the Ollama model first.
    The evaluation runs with the local model (the gate requires its digest). To
    answer with a hosted model during the demo, switch `.env` afterwards (see
    the [Model section of the 30-minute script](CLIENT_DEMO_30MIN.md#model))
-   and restart the API; `/demo-status` then names that model.
+   and restart the API; `/demo-status` then names that model, and its Latest
+   Evaluation card warns that the evaluated model is a different one. Say so
+   when you show the results.
 
 5. Between rehearsals, reset the synthetic learner state:
 

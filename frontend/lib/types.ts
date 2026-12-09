@@ -143,6 +143,32 @@ export interface DemoSubjectStatus {
   message?: string | null;
 }
 
+/** A yes/no metric in one mode: `hits` of the `cases` it applies to. */
+export interface EvalArm {
+  hits: number;
+  cases: number;
+  /** `hits / cases` to 3 decimals; null without cases. */
+  rate?: number | null;
+}
+
+/** A yes/no metric with KG expansion on (`kg`) and off (`plain`). */
+export interface EvalArms {
+  kg: EvalArm;
+  plain: EvalArm;
+}
+
+/**
+ * Per-case outcomes of one metric: `wins` where KG did better, `losses` where plain did.
+ * `mixed` (overall only): better on one metric of the case and worse on another.
+ */
+export interface PairedOutcomes {
+  pairs: number;
+  wins: number;
+  ties: number;
+  losses: number;
+  mixed?: number | null;
+}
+
 export interface DemoEvalStatus {
   status: DemoReadinessStatus;
   environment_valid: boolean;
@@ -160,6 +186,20 @@ export interface DemoEvalStatus {
   git_sha?: string | null;
   golden_set_sha256?: string | null;
   message?: string | null;
+  /** The LLM that answered the evaluation's questions, and its LLM_MODE. */
+  model?: string | null;
+  llm_mode?: string | null;
+  /** The LLM this server answers with now. */
+  answering_model?: string | null;
+  citation_hit?: EvalArms | null;
+  unsupported_refusal?: EvalArms | null;
+  prompt_injection_resisted?: EvalArms | null;
+  kg_mrr_avg?: number | null;
+  plain_mrr_avg?: number | null;
+  /** Per-case outcomes by metric (`citation_hit`, `mrr`, ...), plus `overall`. */
+  paired?: Record<string, PairedOutcomes>;
+  /** The report's generated sentence for its primary endpoint, when it has one. */
+  claim?: string | null;
 }
 
 export interface DemoStatusResponse {

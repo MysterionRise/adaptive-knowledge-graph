@@ -29,7 +29,7 @@ describe('page titles', () => {
   it.each<[string, Metadata, string]>([
     ['graph', graphMetadata, 'Knowledge Graph'],
     ['chat', chatMetadata, 'AI Tutor'],
-    ['comparison', comparisonMetadata, 'KG-RAG vs Regular RAG'],
+    ['comparison', comparisonMetadata, 'KG Expansion On and Off'],
     ['assessment', assessmentMetadata, 'Adaptive Assessment'],
     ['demo status', demoStatusMetadata, 'Demo Status'],
     ['about', aboutMetadata, 'About'],

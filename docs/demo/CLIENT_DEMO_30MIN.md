@@ -60,9 +60,14 @@ are rehearsed:
   other than their default.
 
 Switching is one edit to `.env` and an API restart (about ten seconds).
-Retrieval, the graph, the quizzes and the evaluation evidence are the same in
-both. The evaluation report itself is always produced in local mode: the gate
-requires the local model digest, so run `make demo-eval` before switching.
+Retrieval and the graph are the same in both; the answers and the quizzes come
+from the model in use. The evaluation report is always produced in local mode
+(the gate requires the local model digest), so run `make demo-eval` before
+switching. Its citation hit rate and MRR measure retrieval, which is the same
+in both; its refusal and prompt-injection rates describe the local model's
+answers, not the hosted model's. In hosted mode, the Latest Evaluation card on
+`/demo-status` warns that the evaluated model is not the one answering: quote
+the results as the local model's.
 
 ## Script
 
@@ -177,7 +182,7 @@ Talking points:
   paired win, tie and loss counts from `docs/evals/latest.md`, not a headline
   difference. When the sign test does not support a difference (as on the
   October 2026 run), say so: the harness exists to show exactly that
-- refusal rate on unsupported questions
+- refusal rate on unsupported questions (in hosted mode, the local model's)
 - clear limitations
 
 ### 28–30 min: Pilot options

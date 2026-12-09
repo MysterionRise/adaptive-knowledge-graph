@@ -4,7 +4,7 @@ import { test, expect, expectNoSidewaysScroll, subjects } from './fixtures';
 const pages = [
   { link: 'Graph', url: '/graph', heading: 'Knowledge Graph Visualization' },
   { link: 'AI Tutor', url: '/chat', heading: 'AI Tutor Chat' },
-  { link: 'Compare', url: '/comparison', heading: 'KG-RAG vs Regular RAG Comparison' },
+  { link: 'Compare', url: '/comparison', heading: 'KG Expansion On and Off' },
   { link: 'Assessment', url: '/assessment', heading: 'Adaptive Assessment Engine' },
   { link: 'Demo Status', url: '/demo-status', heading: 'Demo Status' },
   { link: 'About', url: '/about', heading: 'About' },
