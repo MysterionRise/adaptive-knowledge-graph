@@ -208,7 +208,7 @@ describe('DemoStatusPage', () => {
     expect(valueOf('Evaluated model')).toHaveTextContent('llama3.1:8b-instruct-q4_K_M (local mode)');
     const date = within(valueOf('Evaluated on') as HTMLElement).getByText('2026-11-02 12:52 UTC');
     expect(date).toHaveAttribute('dateTime', evaluatedReport.generated_at);
-    expect(screen.queryByText(/This server answers with/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/this server now answers with/)).not.toBeInTheDocument();
   });
 
   it('warns when this server answers with another model than the evaluated one (#360)', async () => {
@@ -223,13 +223,44 @@ describe('DemoStatusPage', () => {
     const card = screen
       .getByRole('heading', { level: 2, name: 'Latest Evaluation' })
       .closest('div.rounded-lg') as HTMLElement;
+    // It says whose results they are and gives no re-run to do: in hosted mode the gate
+    // rejects a report without the local model's digest, so "run make demo-eval with the
+    // answering model" (the first wording) could not be followed
     expect(card).toHaveTextContent(
-      'This server answers with vendor/hosted-model, but these results come from ' +
-        "llama3.1:8b-instruct-q4_K_M. They do not describe this demo's answers: run make " +
-        'demo-eval with the answering model before quoting them.'
+      'These results come from llama3.1:8b-instruct-q4_K_M (local mode); this server now ' +
+        'answers with vendor/hosted-model. Quote them as results for ' +
+        'llama3.1:8b-instruct-q4_K_M, not for the model answering here.'
     );
+    expect(card).not.toHaveTextContent('demo-eval');
     // A warning on the page, not a verdict: the status stays what the gate says
     expect(within(card).getByText('Ready')).toBeInTheDocument();
+  });
+
+  it('gives no per-case outcomes for a metric without pairs', async () => {
+    // A run without refusal cases: the report still lists the metric, with zero pairs
+    const noPairs = { pairs: 0, wins: 0, ties: 0, losses: 0, mixed: null };
+    (apiClient.getDemoStatus as jest.Mock).mockResolvedValue({
+      ...readyStatus,
+      latest_eval: {
+        ...evaluatedReport,
+        unsupported_refusal_rate: null,
+        unsupported_refusal: null,
+        paired: {
+          ...evaluatedReport.paired,
+          unsupported_refusal: noPairs,
+          overall: { ...noPairs, mixed: 0 },
+        },
+      },
+    });
+
+    render(<DemoStatusPage />);
+
+    await screen.findByText('Demo ready');
+    expect(valueOf('Citation hit rate')).toHaveTextContent('Same on 40, KG better on 2, worse on 7');
+    // Not "Same on 0, KG better on 0, worse on 0", which reads as a measured tie
+    expect(valueOf('Unsupported-question refusal rate')).toHaveTextContent(/^—$/);
+    expect(screen.queryByText('Per case, all metrics')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Same on 0/)).not.toBeInTheDocument();
   });
 
   it("shows the report's claim when it has one", async () => {

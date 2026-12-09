@@ -81,6 +81,10 @@ class PairedOutcomes(BaseModel):
     mixed: int | None = None
 
 
+# /demo/status is public in every APP_ENV. #370 C050 (open) keeps model ids and eval metrics
+# out of it in production: besides the git SHA and the rates, that covers the fields #357 and
+# #360 added to DemoEvalStatus (model, llm_mode, answering_model, citation_hit,
+# unsupported_refusal, prompt_injection_resisted, kg_mrr_avg, plain_mrr_avg, paired, claim).
 class DemoEvalStatus(BaseModel):
     """Latest live evaluation status."""
 

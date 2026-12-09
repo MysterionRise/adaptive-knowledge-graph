@@ -151,9 +151,13 @@ function formatAverages(kg?: number | null, plain?: number | null): string | und
   return `KG ${kg.toFixed(3)} vs plain ${plain.toFixed(3)}`;
 }
 
-/** Per-case outcomes: "Same on 40, KG better on 2, worse on 7" (and "mixed on 2" overall). */
+/**
+ * Per-case outcomes: "Same on 40, KG better on 2, worse on 7" (and "mixed on 2" overall).
+ * None for a metric that applies to no pair: the report still lists it, with zeros that
+ * would read as a measured tie.
+ */
 function describePaired(paired?: PairedOutcomes): string | undefined {
-  if (!paired) return undefined;
+  if (!paired || paired.pairs === 0) return undefined;
   const mixed = paired.mixed ? `, mixed on ${paired.mixed}` : '';
   return `Same on ${paired.ties}, KG better on ${paired.wins}, worse on ${paired.losses}${mixed}`;
 }
@@ -205,6 +209,10 @@ function EvalMetric({
  */
 function LatestEvaluation({ evaluation }: { evaluation: DemoEvalStatus }) {
   const paired = evaluation.paired ?? {};
+  const overall = describePaired(paired.overall);
+  const evaluatedModel = evaluation.model
+    ? `${evaluation.model}${evaluation.llm_mode ? ` (${evaluation.llm_mode} mode)` : ''}`
+    : undefined;
   const modelDiffers =
     !!evaluation.model &&
     !!evaluation.answering_model &&
@@ -222,14 +230,17 @@ function LatestEvaluation({ evaluation }: { evaluation: DemoEvalStatus }) {
         </div>
         <StatusBadge status={evaluation.status} />
       </div>
-      {/* A warning on the page only: the demo gate does not compare models */}
+      {/*
+        A warning on the page only: the demo gate does not compare models. It offers no
+        re-run: in hosted mode the gate rejects a report without the local model's digest.
+      */}
       {modelDiffers && (
         <p className="mb-4 flex gap-2 rounded-md bg-amber-50 p-3 text-sm text-amber-800">
           <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" aria-hidden="true" />
           <span className="min-w-0 break-words">
-            {`This server answers with ${evaluation.answering_model}, but these results come ` +
-              `from ${evaluation.model}. They do not describe this demo's answers: run make ` +
-              'demo-eval with the answering model before quoting them.'}
+            {`These results come from ${evaluatedModel}; this server now answers with ` +
+              `${evaluation.answering_model}. Quote them as results for ${evaluation.model}, ` +
+              'not for the model answering here.'}
           </span>
         </p>
       )}
@@ -237,9 +248,7 @@ function LatestEvaluation({ evaluation }: { evaluation: DemoEvalStatus }) {
         <div className="col-span-2">
           <dt className="text-gray-500">Evaluated model</dt>
           <dd className="break-words font-semibold text-gray-900">
-            {evaluation.model
-              ? `${evaluation.model}${evaluation.llm_mode ? ` (${evaluation.llm_mode} mode)` : ''}`
-              : MISSING}
+            {evaluatedModel ?? MISSING}
           </dd>
         </div>
         <div className="col-span-2">
@@ -297,12 +306,7 @@ function LatestEvaluation({ evaluation }: { evaluation: DemoEvalStatus }) {
           )}
           paired={paired.prompt_injection_resisted}
         />
-        {paired.overall && (
-          <EvalMetric
-            term="Per case, all metrics"
-            value={describePaired(paired.overall) ?? MISSING}
-          />
-        )}
+        {overall && <EvalMetric term="Per case, all metrics" value={overall} />}
         {/* The sentence the report generated for quoting, instead of a bare difference */}
         {evaluation.claim && (
           <div className="col-span-2">

@@ -23,7 +23,7 @@ test.describe('Demo Status Page', () => {
     // Each difference in words, with both modes' counts and the per-case outcomes (#357)
     const citation = metric(page, 'Citation hit rate');
     await expect(citation).toContainText('KG higher by 12.5 pp');
-    await expect(citation).toContainText('KG 9 of 16 (56%) vs plain 7 of 16 (44%)');
+    await expect(citation).toContainText('KG 10 of 16 (63%) vs plain 8 of 16 (50%)');
     await expect(citation).toContainText('Same on 12, KG better on 3, worse on 1');
     await expect(metric(page, 'MRR')).toContainText('KG higher by 0.083');
     await expect(metric(page, 'MRR')).toContainText('KG 0.512 vs plain 0.429');
@@ -53,7 +53,7 @@ test.describe('Demo Status Page', () => {
 
     await expect(metric(page, 'Evaluated model')).toHaveText('llama3.1:8b-instruct-q4_K_M (local mode)');
     await expect(metric(page, 'Evaluated on')).toHaveText('2026-01-01 00:00 UTC');
-    await expect(page.getByText(/This server answers with/)).toBeHidden();
+    await expect(page.getByText(/this server now answers with/)).toBeHidden();
 
     api.on('GET /demo/status', {
       json: {
@@ -63,10 +63,12 @@ test.describe('Demo Status Page', () => {
     });
     await page.getByRole('button', { name: 'Refresh' }).click();
 
-    await expect(page.getByText(/This server answers with/)).toHaveText(
-      'This server answers with vendor/hosted-model, but these results come from ' +
-        "llama3.1:8b-instruct-q4_K_M. They do not describe this demo's answers: run make " +
-        'demo-eval with the answering model before quoting them.'
+    // Whose results they are, and no re-run: in hosted mode the gate rejects a report
+    // without the local model's digest
+    await expect(page.getByText(/this server now answers with/)).toHaveText(
+      'These results come from llama3.1:8b-instruct-q4_K_M (local mode); this server now ' +
+        'answers with vendor/hosted-model. Quote them as results for ' +
+        'llama3.1:8b-instruct-q4_K_M, not for the model answering here.'
     );
   });
 

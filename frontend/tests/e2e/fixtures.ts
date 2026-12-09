@@ -185,6 +185,7 @@ export const demoStatus = {
     },
   ],
   // A report's figures as /demo/status sends them: the counts agree with the rates and deltas
+  // as scripts/evaluate_rag.py rounds them (no count lands on a rounding tie)
   latest_eval: {
     status: 'ok',
     environment_valid: true,
@@ -200,8 +201,8 @@ export const demoStatus = {
     llm_mode: 'local',
     answering_model: 'llama3.1:8b-instruct-q4_K_M',
     citation_hit: {
-      kg: { hits: 9, cases: 16, rate: 0.563 },
-      plain: { hits: 7, cases: 16, rate: 0.438 },
+      kg: { hits: 10, cases: 16, rate: 0.625 },
+      plain: { hits: 8, cases: 16, rate: 0.5 },
     },
     unsupported_refusal: {
       kg: { hits: 2, cases: 2, rate: 1.0 },
@@ -221,7 +222,7 @@ export const demoStatus = {
       overall: { pairs: 20, wins: 5, ties: 12, losses: 2, mixed: 1 },
     },
     claim:
-      'No evidence of a difference in citation hit rate: KG 0.563, plain 0.438, difference ' +
+      'No evidence of a difference in citation hit rate: KG 0.625, plain 0.500, difference ' +
       '+0.125 (95% CI -0.063 to +0.313) over 16 cases; KG cited better on 3 and plain on 1. ' +
       'KG is non-inferior at the -0.10 margin.',
   },
