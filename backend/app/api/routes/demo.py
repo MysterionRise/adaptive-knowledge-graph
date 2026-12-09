@@ -27,6 +27,8 @@ from backend.app.core.auth import get_request_settings, verify_api_key
 from backend.app.core.eval_report import as_dict, is_set, provenance_errors, report_errors
 from backend.app.core.settings import Settings, settings
 from backend.app.core.subjects import SubjectConfig, get_all_subjects
+from backend.app.nlp.llm_client import remote_provider_host
+from backend.app.nlp.llm_probe import SET_KEY_AND_MODEL_FIX, check_remote_llm, remote_llm_probe
 
 router = APIRouter(prefix="/demo", tags=["Demo Readiness"])
 
@@ -209,29 +211,42 @@ def _provider_host(app_settings: Settings) -> str | None:
 
 def _remote_provider() -> str:
     """The hosted provider's host name, never its key or full URL."""
-    return _provider_host(settings) or "remote provider"
+    return remote_provider_host()
+
+
+def _llm_next_action() -> str:
+    """What to do when the LLM is not ready; for a hosted model, the setting to fix."""
+    if settings.llm_mode != "remote":
+        return "Start Ollama and pull the configured local model."
+    known = remote_llm_probe.latest()
+    if known is not None and known.fix:
+        return known.fix
+    return SET_KEY_AND_MODEL_FIX
 
 
 async def _check_llm() -> DemoServiceStatus:
     """
     Check the language model the configured ``LLM_MODE`` answers with.
 
-    ``local`` and ``hybrid`` probe Ollama for the configured model. ``remote`` is ready when a
-    key and a model are configured (no paid request is made); the message names the model and
-    the provider host so the status page says which model answers.
+    ``local`` and ``hybrid`` probe Ollama for the configured model. ``remote`` sends the
+    hosted model a small request, kept for five minutes (one minute after a failure; see
+    backend/app/nlp/llm_probe.py), so a rejected key or an unknown model shows before the
+    first question. The message names the model and the provider host so the status page
+    says which model answers, and on a failure the setting to fix.
     """
     if settings.llm_mode == "remote":
-        if not settings.openrouter_api_key or not settings.openrouter_model:
+        result = await check_remote_llm()
+        model = f"remote model {settings.openrouter_model} via {_remote_provider()}"
+        if result.status == "ok":
             return DemoServiceStatus(
-                status="error",
-                message="LLM mode is remote, but OPENROUTER_API_KEY or OPENROUTER_MODEL is not set",
+                status="ok",
+                message=f"{model} (PRIVACY_LOCAL_ONLY=false)",
+                latency_ms=result.latency_ms,
             )
         return DemoServiceStatus(
-            status="ok",
-            message=(
-                f"remote model {settings.openrouter_model} via {_remote_provider()} "
-                "(PRIVACY_LOCAL_ONLY=false)"
-            ),
+            status=result.status,
+            message=f"{model}: {result.message}",
+            latency_ms=result.latency_ms,
         )
 
     status = await _check_ollama()
@@ -443,7 +458,11 @@ def _overall_status(
     subjects: list[DemoSubjectStatus],
     latest_eval: DemoEvalStatus,
 ) -> Literal["ready", "degraded", "not_ready"]:
-    critical_services = (services["neo4j"].status, services["opensearch"].status)
+    critical_services = [services["neo4j"].status, services["opensearch"].status]
+    if settings.llm_mode == "remote":
+        # As in /health/ready: the hosted model is the only LLM, so a missing or rejected
+        # key or model leaves nothing to demo (#353)
+        critical_services.append(services["ollama"].status)
     has_indexed_subject = any(subject.status == "ok" for subject in subjects)
     if any(status == "error" for status in critical_services) or not has_indexed_subject:
         return "not_ready"
@@ -505,13 +524,7 @@ async def get_demo_status():
     if not script_readiness["critical_services_ready"]:
         next_actions.append("Start Neo4j and OpenSearch, then run make demo-client-prep.")
     if not script_readiness["llm_ready"]:
-        if settings.llm_mode == "remote":
-            next_actions.append(
-                "Set OPENROUTER_API_KEY and OPENROUTER_MODEL for the hosted model, "
-                "then restart the API."
-            )
-        else:
-            next_actions.append("Start Ollama and pull the configured local model.")
+        next_actions.append(_llm_next_action())
     if not script_readiness["openstax_subject_seeded"]:
         next_actions.append("Seed OpenStax demo data with make demo-client-prep.")
     if not script_readiness["latest_eval_valid"]:

@@ -15,6 +15,7 @@ from backend.app.core.rate_limit import limiter
 from backend.app.core.settings import Settings, settings
 from backend.app.main import create_app
 from backend.tests.eval_report_builders import build_report, case_result, write_report
+from backend.tests.fake_llm_provider import HOSTED_LLM_HOST, HOSTED_LLM_KEY, HOSTED_LLM_MODEL
 
 
 @pytest.mark.unit
@@ -72,7 +73,11 @@ class TestDemoStatusEndpoint:
         assert payload["next_actions"] == []
 
     def test_demo_status_remote_mode_without_key_names_the_fix(self, client, monkeypatch):
-        """A hosted model that is not configured yet is reported with its own next action."""
+        """A hosted model that is not configured yet is reported with its own next action.
+
+        The overall status is not_ready (it was degraded before #353): in remote mode the
+        hosted model is the only LLM, so, as in /health/ready, an error there is critical.
+        """
 
         async def ok_service():
             return demo.DemoServiceStatus(status="ok")
@@ -93,7 +98,7 @@ class TestDemoStatusEndpoint:
 
         payload = client.get("/api/v1/demo/status").json()
 
-        assert payload["status"] == "degraded"
+        assert payload["status"] == "not_ready"
         assert payload["script_readiness"]["llm_ready"] is False
         assert payload["next_actions"] == [
             "Set OPENROUTER_API_KEY and OPENROUTER_MODEL for the hosted model, "
@@ -296,6 +301,68 @@ class TestDeploymentEndpoint:
         assert schema == {"$ref": "#/components/schemas/DeploymentResponse"}
 
 
+def _demo_status_with_seeded_stores(client, monkeypatch) -> dict:
+    """GET /api/v1/demo/status with healthy stores and a valid eval (the LLM check is real)."""
+
+    async def ok_service():
+        return demo.DemoServiceStatus(status="ok")
+
+    monkeypatch.setattr(demo, "_check_neo4j", ok_service)
+    monkeypatch.setattr(demo, "_check_opensearch", ok_service)
+    monkeypatch.setattr(
+        demo,
+        "_subject_statuses",
+        lambda: [demo.DemoSubjectStatus(id="us_history", name="US History", status="ok")],
+    )
+    monkeypatch.setattr(demo, "_latest_eval_status", lambda: demo.DemoEvalStatus(status="ok"))
+    return client.get("/api/v1/demo/status").json()
+
+
+@pytest.mark.unit
+class TestRemoteModeDemoStatus:
+    """A hosted model that rejects the key or the model is not ready, with the fix (#353)."""
+
+    @pytest.mark.parametrize(
+        ("provider_status", "setting"),
+        [(401, "OPENROUTER_API_KEY"), (403, "OPENROUTER_API_KEY"), (404, "OPENROUTER_MODEL")],
+    )
+    def test_rejected_key_or_model_is_not_ready_and_names_the_setting(
+        self, client, monkeypatch, hosted_llm, provider_status, setting
+    ):
+        hosted_llm.status = provider_status
+
+        payload = _demo_status_with_seeded_stores(client, monkeypatch)
+
+        assert payload["status"] == "not_ready"
+        assert payload["script_readiness"]["llm_ready"] is False
+        assert payload["services"]["ollama"]["status"] == "error"
+        assert setting in payload["services"]["ollama"]["message"]
+        assert len(payload["next_actions"]) == 1
+        assert setting in payload["next_actions"][0]
+        assert HOSTED_LLM_KEY not in str(payload)
+
+    def test_busy_provider_needs_attention_but_is_not_a_configuration_error(
+        self, client, monkeypatch, hosted_llm
+    ):
+        hosted_llm.status = 503
+
+        payload = _demo_status_with_seeded_stores(client, monkeypatch)
+
+        assert payload["status"] == "degraded"
+        assert payload["script_readiness"]["llm_ready"] is False
+        assert payload["next_actions"] == [
+            "The hosted LLM provider is not answering reliably; check its status and look "
+            "again in a minute."
+        ]
+
+    def test_accepted_key_and_model_is_ready(self, client, monkeypatch, hosted_llm):
+        payload = _demo_status_with_seeded_stores(client, monkeypatch)
+
+        assert payload["status"] == "ready"
+        assert payload["script_readiness"]["llm_ready"] is True
+        assert payload["next_actions"] == []
+
+
 def _ollama_tags(*names: str) -> httpx.Response:
     return httpx.Response(200, json={"models": [{"name": name} for name in names]})
 
@@ -304,21 +371,46 @@ def _ollama_tags(*names: str) -> httpx.Response:
 class TestLlmCheck:
     """The LLM check follows LLM_MODE: Ollama probe, or the configured hosted model."""
 
-    def test_remote_mode_is_ready_without_a_paid_request(self, monkeypatch):
-        monkeypatch.setattr(settings, "llm_mode", "remote")
-        monkeypatch.setattr(settings, "openrouter_api_key", "sk-ant-secret-key")
-        monkeypatch.setattr(settings, "openrouter_model", "claude-sonnet-5-5")
-        monkeypatch.setattr(settings, "openrouter_base_url", "https://api.anthropic.com/v1")
-
+    def test_remote_mode_is_ready_when_the_provider_accepts_key_and_model(self, hosted_llm):
+        """Rewritten for #353: remote mode used to be "ready" without any request, so a
+        rejected key or an unknown model showed as ready. Now one small request is made
+        (and cached); Ollama is still not asked.
+        """
         with patch.object(httpx.AsyncClient, "get", AsyncMock()) as get:
             status = asyncio.run(demo._check_llm())
 
         assert status.status == "ok"
         assert status.message == (
-            "remote model claude-sonnet-5-5 via api.anthropic.com (PRIVACY_LOCAL_ONLY=false)"
+            f"remote model {HOSTED_LLM_MODEL} via {HOSTED_LLM_HOST} (PRIVACY_LOCAL_ONLY=false)"
         )
-        assert "secret" not in status.message
+        assert HOSTED_LLM_KEY not in status.message
+        assert len(hosted_llm.requests) == 1
         get.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("provider_status", "setting"),
+        [(401, "OPENROUTER_API_KEY"), (402, "OPENROUTER_API_KEY"), (404, "OPENROUTER_MODEL")],
+    )
+    def test_remote_mode_reports_a_rejected_key_or_model(
+        self, hosted_llm, provider_status, setting
+    ):
+        hosted_llm.status = provider_status
+        hosted_llm.reply = '{"error": "rejected sk-provider-echo"}'
+
+        status = asyncio.run(demo._check_llm())
+
+        assert status.status == "error"
+        assert status.message is not None
+        assert setting in status.message and HOSTED_LLM_MODEL in status.message
+        assert HOSTED_LLM_KEY not in status.message
+        assert "sk-provider-echo" not in status.message
+
+    def test_remote_mode_busy_provider_is_degraded(self, hosted_llm):
+        hosted_llm.status = 429
+
+        status = asyncio.run(demo._check_llm())
+
+        assert status.status == "degraded"
 
     def test_remote_mode_without_key_is_an_error(self, monkeypatch):
         monkeypatch.setattr(settings, "llm_mode", "remote")

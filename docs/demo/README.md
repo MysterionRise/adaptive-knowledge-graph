@@ -103,7 +103,9 @@ walkthrough with the [asset capture checklist](DEMO_ASSET_CAPTURE.md).
 1. `make up`, then start Ollama even when a hosted model answers: `make doctor`
    and the local fallback need it.
 2. Set the model in `.env` (local or hosted), `make run-api`, and check that
-   `/demo-status` names the expected model.
+   `/demo-status` names the expected model. A hosted model gets a small test
+   request: a rejected key or an unknown model shows as not ready, with the
+   setting to fix.
 3. Serve the production frontend build, not the dev server:
    `cd frontend && npm run build && npm run start`.
 4. `make demo-client-check`.

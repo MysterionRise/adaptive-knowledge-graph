@@ -636,6 +636,68 @@ def real_quiz_generators():
 
 
 @pytest.mark.unit
+class TestQuizHostedProviderRejection:
+    """A hosted provider's 401 or 404 names the setting to fix, on both quiz routes (#353).
+
+    It used to be "Quiz generation service temporarily unavailable", like a passing outage.
+    """
+
+    @pytest.mark.parametrize("path", QUIZ_PATHS)
+    @pytest.mark.parametrize(
+        ("provider_status", "setting"),
+        [(401, "OPENROUTER_API_KEY"), (404, "OPENROUTER_MODEL")],
+    )
+    def test_quiz_names_the_setting_to_fix(
+        self, client, student_service_stub, hosted_llm, path, provider_status, setting
+    ):
+        hosted_llm.status = provider_status
+        hosted_llm.reply = '{"error": "rejected sk-provider-echo"}'
+        retriever = MagicMock()
+        retriever.retrieve.return_value = [ON_TOPIC_CHUNK]
+        with patch("backend.app.student.quiz_generator.get_retriever", return_value=retriever):
+            generator = QuizGenerator(subject_id="us_history", rng=random.Random(0))
+
+        with patch("backend.app.api.routes.quiz.get_quiz_generator", return_value=generator):
+            response = client.post(
+                path, params={"topic": "The American Revolution", "subject": "us_history"}
+            )
+
+        assert response.status_code == 503
+        detail = response.json()["detail"]
+        assert setting in detail
+        assert "temporarily unavailable" not in detail
+        assert "sk-provider-echo" not in response.text
+        assert len(hosted_llm.requests) == 1
+
+
+@pytest.mark.unit
+class TestQuizHostedModelNotConfigured:
+    """Review of #353: without a key, both quiz routes name OPENROUTER_API_KEY.
+
+    They answered "Quiz generation service temporarily unavailable".
+    """
+
+    @pytest.mark.parametrize("path", QUIZ_PATHS)
+    def test_quiz_names_the_missing_key(
+        self, client, student_service_stub, hosted_llm, monkeypatch, path
+    ):
+        monkeypatch.setattr(settings, "openrouter_api_key", "")
+        retriever = MagicMock()
+        retriever.retrieve.return_value = [ON_TOPIC_CHUNK]
+        with patch("backend.app.student.quiz_generator.get_retriever", return_value=retriever):
+            generator = QuizGenerator(subject_id="us_history", rng=random.Random(0))
+
+        with patch("backend.app.api.routes.quiz.get_quiz_generator", return_value=generator):
+            response = client.post(
+                path, params={"topic": "The American Revolution", "subject": "us_history"}
+            )
+
+        assert response.status_code == 503
+        assert response.json()["detail"] == "OPENROUTER_API_KEY is not set"
+        assert hosted_llm.requests == []
+
+
+@pytest.mark.unit
 class TestQuizTopicFloor:
     """With a real QuizGenerator, a topic no retrieved chunk is about gets the 404 (#347)."""
 

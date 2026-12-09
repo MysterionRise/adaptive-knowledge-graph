@@ -56,17 +56,22 @@ pass "Node version is demo-compatible: $(node --version)"
 bash scripts/doctor.sh
 
 echo "Checking API readiness..."
-curl -sf --max-time 30 "$API_URL/health/ready" > "$HEALTH_JSON" \
+# No -f: a 503 body says why (a store is down, or the hosted model's key or model is
+# missing or rejected), and the check below prints it.
+curl -s --max-time 30 "$API_URL/health/ready" > "$HEALTH_JSON" \
     || fail "API readiness failed at $API_URL/health/ready"
 poetry run python - "$HEALTH_JSON" <<'PY'
 import json
 import sys
 
-data = json.load(open(sys.argv[1], encoding="utf-8"))
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+except ValueError:
+    raise SystemExit("API readiness did not answer with JSON") from None
 status = data.get("status")
 services = data.get("services", {})
 errors = [
-    name for name, service in services.items()
+    f"{name}: {service.get('message') or 'error'}" for name, service in services.items()
     if isinstance(service, dict) and service.get("status") == "error"
 ]
 if status not in {"healthy", "degraded"} or errors:

@@ -5,6 +5,7 @@ Test FastAPI application and core endpoints.
 from importlib.metadata import PackageNotFoundError, version
 from unittest.mock import patch
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -179,6 +180,156 @@ class TestHealthReadyEndpoint:
         data = response.json()
         assert "attribution" in data
         assert "OpenStax" in data["attribution"]
+
+
+def _ready_with_healthy_stores(client):
+    """GET /health/ready with Neo4j and OpenSearch healthy (the LLM check runs for real)."""
+    ok = ServiceHealth(status=ServiceStatus.OK, latency_ms=1.0)
+    with (
+        patch("backend.app.main.check_neo4j_health", return_value=ok),
+        patch("backend.app.main.check_opensearch_health", return_value=ok),
+    ):
+        return client.get("/health/ready")
+
+
+@pytest.mark.unit
+class TestRemoteModeReadiness:
+    """LLM_MODE=remote: readiness asks the hosted model (#353).
+
+    It used to report "Using remote LLM (skipped)" and 200 healthy whatever the key or the
+    model, so the first question was the first check.
+    """
+
+    @pytest.mark.parametrize(
+        ("provider_status", "setting"),
+        [(401, "OPENROUTER_API_KEY"), (403, "OPENROUTER_API_KEY"), (404, "OPENROUTER_MODEL")],
+    )
+    def test_a_rejected_key_or_model_is_503_with_the_reason(
+        self, client, hosted_llm, provider_status, setting
+    ):
+        hosted_llm.status = provider_status
+        hosted_llm.reply = '{"error": "invalid key sk-provider-echo"}'
+
+        response = _ready_with_healthy_stores(client)
+
+        assert response.status_code == 503
+        body = response.json()
+        assert body["status"] == "unhealthy"
+        llm = body["services"]["ollama"]
+        assert llm["status"] == "error"
+        assert setting in llm["message"]
+        for leaked in ("sk-test-hosted-key", "sk-provider-echo", "llm.example.test"):
+            assert leaked not in response.text
+        assert len(hosted_llm.requests) == 1
+
+    def test_no_key_is_503_without_a_request(self, client, hosted_llm):
+        from backend.app.core.settings import settings
+
+        settings.openrouter_api_key = ""
+
+        response = _ready_with_healthy_stores(client)
+
+        assert response.status_code == 503
+        assert "OPENROUTER_API_KEY" in response.json()["services"]["ollama"]["message"]
+        assert hosted_llm.requests == []
+
+    @pytest.mark.parametrize(
+        ("reply", "setting"),
+        [
+            (
+                '{"error": {"message": "example/hosted-test-model is not a valid model ID", '
+                '"code": 400}}',
+                "OPENROUTER_MODEL",
+            ),
+            ('{"error": {"message": "temperature is deprecated"}}', "OPENROUTER_SEND_TEMPERATURE"),
+        ],
+        ids=["openrouter-unknown-model", "bad-request"],
+    )
+    def test_a_400_is_503_with_the_reason(self, client, hosted_llm, reply, setting):
+        """OpenRouter, the default OPENROUTER_BASE_URL, answers an unknown model ID with 400,
+        and a 400 to the check's fixed request means every real call is refused: an error,
+        not "degraded" (review of #353).
+        """
+        hosted_llm.status = 400
+        hosted_llm.reply = reply
+
+        response = _ready_with_healthy_stores(client)
+
+        assert response.status_code == 503
+        llm = response.json()["services"]["ollama"]
+        assert llm["status"] == "error"
+        assert setting in llm["message"]
+        assert "not a valid model ID" not in response.text  # the reply goes to the log only
+
+    # 400 left this list: it was "degraded" until the review of #353 (see the test above)
+    @pytest.mark.parametrize("provider_status", [429, 500, 503])
+    def test_a_busy_or_failing_provider_is_degraded_not_503(
+        self, client, hosted_llm, provider_status
+    ):
+        hosted_llm.status = provider_status
+
+        response = _ready_with_healthy_stores(client)
+
+        assert response.status_code == 200
+        assert response.json()["status"] == "degraded"
+        assert response.json()["services"]["ollama"]["status"] == "degraded"
+
+    def test_an_accepted_key_and_model_is_healthy_and_cached(self, client, hosted_llm):
+        first = _ready_with_healthy_stores(client)
+        second = _ready_with_healthy_stores(client)
+
+        assert first.status_code == second.status_code == 200
+        assert first.json()["status"] == "healthy"
+        assert first.json()["services"]["ollama"]["status"] == "ok"
+        assert len(hosted_llm.requests) == 1  # the second check used the cached result
+
+    def test_a_rejection_on_a_real_call_shows_at_once(self, client, hosted_llm):
+        from backend.app.core.exceptions import LLMProviderRejectedError
+        from backend.app.nlp.llm_probe import record_rejection
+
+        assert _ready_with_healthy_stores(client).status_code == 200
+        record_rejection(LLMProviderRejectedError(401, "llm.example.test"))
+
+        response = _ready_with_healthy_stores(client)
+
+        assert response.status_code == 503
+        assert len(hosted_llm.requests) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("mode", ["local", "hybrid"])
+def test_local_and_hybrid_readiness_never_call_the_hosted_model(client, hosted_llm, mode):
+    """Only remote mode probes the hosted model; the Ollama check is unchanged."""
+    from backend.app import main
+
+    main.settings.llm_mode = mode
+    seen: list[str] = []
+
+    class FakeOllama:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc_info):
+            return None
+
+        async def get(self, url):
+            seen.append(url)
+            return httpx.Response(200, json={"models": [{"name": main.settings.llm_local_model}]})
+
+    with patch.object(main.httpx, "AsyncClient", FakeOllama):
+        response = _ready_with_healthy_stores(client)
+
+    assert response.status_code == 200
+    assert response.json()["services"]["ollama"] == {
+        "status": "ok",
+        "message": None,
+        "latency_ms": response.json()["services"]["ollama"]["latency_ms"],
+    }
+    assert seen == [f"{main.settings.llm_ollama_host}/api/tags"]
+    assert hosted_llm.requests == []
 
 
 def test_cors_headers(client):

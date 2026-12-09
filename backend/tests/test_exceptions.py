@@ -1,5 +1,6 @@
 """
-Tests for error redaction and the 422 handler (backend/app/core/exceptions.py).
+Tests for error redaction, the 422 handler and the hosted provider's error replies
+(backend/app/core/exceptions.py).
 """
 
 import pytest
@@ -9,6 +10,10 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
 from backend.app.core.exceptions import (
+    flags_request_content,
+    loggable_provider_reply,
+    names_unknown_model,
+    provider_rejection,
     public_validation_errors,
     request_validation_exception_handler,
     safe_error_message,
@@ -239,3 +244,89 @@ def test_validation_handler_accepts_errors_raised_by_route_code():
         {"loc": [], "msg": "a bare string entry", "type": "value_error"},
     ]
     assert "secret" not in response.text
+
+
+# Hosted provider error replies (#353, review): raw bodies (aiohttp) and the parsed
+# ``error`` object the openai client hands over.
+_OPENROUTER_UNKNOWN_MODEL = (
+    '{"error": {"message": "example/no-such-model is not a valid model ID", "code": 400}}'
+)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        pytest.param(_OPENROUTER_UNKNOWN_MODEL, id="openrouter-raw"),
+        pytest.param(
+            {"message": "example/no-such-model is not a valid model ID", "code": 400},
+            id="openrouter-parsed",
+        ),
+        pytest.param(
+            '{"error": {"message": "The model `x` does not exist", "code": "model_not_found"}}',
+            id="model-not-found-code",
+        ),
+        pytest.param('{"error": {"message": "Model Not Exist"}}', id="model-not-exist"),
+        pytest.param('{"error": "example/x is not a valid model ID"}', id="string-error"),
+    ],
+)
+def test_names_unknown_model(reply):
+    assert names_unknown_model(reply)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '{"error": {"message": "temperature is deprecated for this model", "code": 400}}',
+        '{"error": {"message": "This model\'s maximum context length is 8192 tokens"}}',
+        "<html><body>400 Bad Request</body></html>",
+        "",
+        None,
+        ["not", "a", "mapping"],
+    ],
+)
+def test_other_replies_do_not_name_an_unknown_model(reply):
+    assert not names_unknown_model(reply)
+
+
+def test_flags_request_content_reads_openrouter_moderation_metadata():
+    flagged = '{"error": {"code": 403, "metadata": {"reasons": ["violence"]}}}'
+    assert flags_request_content(flagged)
+    assert flags_request_content({"code": 403, "metadata": {"flagged_input": "..."}})
+    assert not flags_request_content('{"error": {"code": 403, "message": "Forbidden"}}')
+    assert not flags_request_content('{"error": {"metadata": {"provider_name": null}}}')
+    assert not flags_request_content("Forbidden")
+
+
+@pytest.mark.parametrize(
+    ("status", "reply", "reason"),
+    [
+        (401, "", "key"),
+        (402, "", "credits"),
+        (403, "Forbidden", "access"),
+        (403, '{"error": {"metadata": {"reasons": ["violence"]}}}', "request"),
+        (404, "", "model"),
+        (400, _OPENROUTER_UNKNOWN_MODEL, "model"),
+        (400, '{"error": {"message": "bad temperature"}}', None),
+        (429, _OPENROUTER_UNKNOWN_MODEL, None),
+        (500, "", None),
+    ],
+)
+def test_provider_rejection(status, reply, reason):
+    rejection = provider_rejection(status, reply, "llm.example.test")
+
+    if reason is None:
+        assert rejection is None
+    else:
+        assert rejection is not None
+        assert (rejection.status, rejection.host, rejection.reason) == (
+            status,
+            "llm.example.test",
+            reason,
+        )
+        assert f"HTTP {status}" in str(rejection)
+        assert rejection.holds_for_every_call is (reason in {"key", "credits", "model"})
+
+
+def test_loggable_provider_reply_is_cut_to_500_characters():
+    assert loggable_provider_reply("x" * 501) == "x" * 500
+    assert loggable_provider_reply("short") == "short"

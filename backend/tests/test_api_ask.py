@@ -19,6 +19,7 @@ import pytest
 from backend.app.core.exceptions import LLMConnectionError, LLMGenerationError
 from backend.app.core.settings import settings
 from backend.app.main import app
+from backend.tests.fake_llm_provider import HOSTED_LLM_HOST, HOSTED_LLM_KEY
 
 
 @pytest.mark.unit
@@ -820,3 +821,186 @@ class TestAskKeepsEventLoopFree:
             "rerank": False,
             "llm": True,
         }
+
+
+ASK_BODY = {"question": "What is photosynthesis?", "use_kg_expansion": False}
+PROVIDER_REPLY = '{"error": {"message": "Incorrect API key provided: sk-provider-echo"}}'
+# OpenRouter's answer to a model ID it does not have (HTTP 400)
+UNKNOWN_MODEL_REPLY = (
+    '{"error": {"message": "example/hosted-test-model is not a valid model ID", "code": 400}}'
+)
+# OpenRouter's 403 when moderation flags the input of a moderated model
+MODERATION_REPLY = (
+    '{"error": {"code": 403, "message": "example/hosted-test-model requires moderation", '
+    '"metadata": {"reasons": ["harassment"], "flagged_input": "sk-provider-echo...", '
+    '"provider_name": "Example", "model_slug": "example/hosted-test-model"}}}'
+)
+
+
+def _ready(client):
+    """GET /health/ready with Neo4j and OpenSearch healthy (the LLM check runs for real)."""
+    from backend.app.main import ServiceHealth, ServiceStatus
+
+    ok = ServiceHealth(status=ServiceStatus.OK)
+    with (
+        patch("backend.app.main.check_neo4j_health", return_value=ok),
+        patch("backend.app.main.check_opensearch_health", return_value=ok),
+    ):
+        return client.get("/health/ready")
+
+
+@pytest.mark.unit
+class TestHostedProviderRejection:
+    """A hosted provider's 401 or 404 is reported as a configuration error (#353).
+
+    It used to be "LLM service temporarily unavailable", the same as a passing outage.
+    """
+
+    def _ask(self, client, mock_retriever):
+        with patch("backend.app.api.routes.ask.get_retriever", return_value=mock_retriever):
+            return client.post("/api/v1/ask", json=ASK_BODY)
+
+    @pytest.mark.parametrize(
+        ("provider_status", "setting"),
+        [(401, "OPENROUTER_API_KEY"), (403, "OPENROUTER_API_KEY"), (404, "OPENROUTER_MODEL")],
+    )
+    def test_ask_names_the_setting_to_fix(
+        self, client, mock_retriever, hosted_llm, provider_status, setting
+    ):
+        hosted_llm.status = provider_status
+        hosted_llm.reply = PROVIDER_REPLY
+
+        response = self._ask(client, mock_retriever)
+
+        assert response.status_code == 503  # never 401: the frontend reads that as API_KEY
+        detail = response.json()["detail"]
+        assert setting in detail
+        assert "temporarily unavailable" not in detail
+        for leaked in (HOSTED_LLM_KEY, "sk-provider-echo", HOSTED_LLM_HOST):
+            assert leaked not in response.text
+
+    def test_other_provider_errors_stay_temporarily_unavailable(
+        self, client, mock_retriever, hosted_llm
+    ):
+        hosted_llm.status = 429
+        hosted_llm.reply = PROVIDER_REPLY
+
+        response = self._ask(client, mock_retriever)
+
+        assert response.status_code == 503
+        assert response.json()["detail"] == "LLM service temporarily unavailable"
+
+    def test_a_rejected_answer_shows_in_readiness_without_another_request(
+        self, client, mock_retriever, hosted_llm
+    ):
+        hosted_llm.status = 401
+        assert self._ask(client, mock_retriever).status_code == 503
+        hosted_llm.status = 200  # readiness must not need to ask the provider again
+
+        ready = _ready(client)
+
+        assert ready.status_code == 503
+        assert "OPENROUTER_API_KEY" in ready.json()["services"]["ollama"]["message"]
+        assert len(hosted_llm.requests) == 1
+
+    def test_openrouter_unknown_model_400_names_the_model(self, client, mock_retriever, hosted_llm):
+        """OpenRouter, the default OPENROUTER_BASE_URL, answers an unknown model ID with 400
+        (not 404): it used to read "LLM service temporarily unavailable" (review of #353).
+        """
+        hosted_llm.status = 400
+        hosted_llm.reply = UNKNOWN_MODEL_REPLY
+
+        response = self._ask(client, mock_retriever)
+
+        assert response.status_code == 503
+        assert response.json()["detail"] == (
+            "The LLM provider does not know the configured model (HTTP 400); check "
+            "OPENROUTER_MODEL and OPENROUTER_BASE_URL"
+        )
+        hosted_llm.status = 200  # every call is refused this way: readiness shows it at once
+        ready = _ready(client)
+        assert ready.status_code == 503
+        assert "OPENROUTER_MODEL" in ready.json()["services"]["ollama"]["message"]
+        assert len(hosted_llm.requests) == 1
+
+    def test_a_moderation_refusal_blames_the_request_and_leaves_readiness_alone(
+        self, client, mock_retriever, hosted_llm
+    ):
+        """OpenRouter answers 403 when moderation flags a question. That is no key problem,
+        and one flagged question must not make readiness 503 (review of #353).
+        """
+        hosted_llm.status = 403
+        hosted_llm.reply = MODERATION_REPLY
+
+        response = self._ask(client, mock_retriever)
+
+        assert response.status_code == 503
+        assert response.json()["detail"] == (
+            "The LLM provider's moderation refused this request (HTTP 403)"
+        )
+        assert "sk-provider-echo" not in response.text
+        hosted_llm.status = 200
+        ready = _ready(client)
+        assert ready.status_code == 200
+        assert ready.json()["services"]["ollama"]["status"] == "ok"
+        assert len(hosted_llm.requests) == 2  # the check asked the provider itself
+
+    def test_a_403_on_a_real_call_is_left_to_the_readiness_check(
+        self, client, mock_retriever, hosted_llm
+    ):
+        """Without moderation metadata a 403 still names the key, but only the readiness
+        check's fixed request decides that the key is refused (review of #353).
+        """
+        hosted_llm.status = 403
+        hosted_llm.reply = PROVIDER_REPLY
+
+        response = self._ask(client, mock_retriever)
+
+        assert response.status_code == 503
+        assert "OPENROUTER_API_KEY" in response.json()["detail"]
+        hosted_llm.status = 200
+        ready = _ready(client)
+        assert ready.status_code == 200
+        assert len(hosted_llm.requests) == 2  # nothing was kept: the check asked itself
+
+
+# The validated value of the placeholder an old .env.example copy still carries
+PLACEHOLDER_KEY_VALUE = "your_api_key_here"
+
+
+@pytest.mark.unit
+class TestHostedModelNotConfigured:
+    """Review of #353: a hosted model without a key or a model names the missing setting.
+
+    Readiness already did; real calls answered "LLM service temporarily unavailable", the
+    transient-sounding message #353 is about. The old template's placeholder key counts as
+    no key, so it takes this path too.
+    """
+
+    @pytest.mark.parametrize(
+        ("setting", "value", "detail"),
+        [
+            ("openrouter_api_key", "", "OPENROUTER_API_KEY is not set"),
+            ("openrouter_api_key", PLACEHOLDER_KEY_VALUE, "OPENROUTER_API_KEY is not set"),
+            ("openrouter_model", "", "OPENROUTER_MODEL is not set"),
+        ],
+        ids=["no-key", "placeholder-key", "no-model"],
+    )
+    def test_ask_names_the_missing_setting(
+        self, client, mock_retriever, hosted_llm, monkeypatch, setting, value, detail
+    ):
+        from backend.app.core.settings import Settings
+
+        # Through the settings' own validation, as a .env would set it
+        validated = getattr(Settings(_env_file=None, **{setting: value}), setting)
+        monkeypatch.setattr(settings, setting, validated)
+
+        with patch("backend.app.api.routes.ask.get_retriever", return_value=mock_retriever):
+            response = client.post("/api/v1/ask", json=ASK_BODY)
+
+        assert response.status_code == 503
+        assert response.json()["detail"] == detail
+        assert hosted_llm.requests == []  # nothing was sent
+        ready = _ready(client)
+        assert ready.status_code == 503
+        assert ready.json()["services"]["ollama"]["message"] == detail  # the same words

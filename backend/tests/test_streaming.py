@@ -443,3 +443,77 @@ class TestStreamingValidation:
 
         assert response.status_code == 422
         mock_retriever.retrieve.assert_not_called()
+
+
+@pytest.mark.unit
+class TestStreamProviderRejection:
+    """A hosted provider's 401 or 404 mid-stream names the setting to fix (#353)."""
+
+    @pytest.mark.parametrize(
+        ("provider_status", "setting"),
+        [(401, "OPENROUTER_API_KEY"), (404, "OPENROUTER_MODEL")],
+    )
+    def test_error_event_names_the_setting(
+        self, client, mock_retriever, hosted_llm, provider_status, setting
+    ):
+        hosted_llm.status = provider_status
+        hosted_llm.reply = '{"error": "rejected sk-provider-echo"}'
+
+        with patch("backend.app.api.routes.ask.get_retriever", return_value=mock_retriever):
+            response = client.post(
+                "/api/v1/ask/stream",
+                json={"question": "What is photosynthesis?", "use_kg_expansion": False},
+            )
+
+        assert response.status_code == 200  # the stream had started
+        events = _parse_sse_events(response.text)
+        [error] = [e for e in events if isinstance(e, dict) and e.get("type") == "error"]
+        assert setting in error["content"]
+        assert "An error occurred during streaming" not in error["content"]
+        assert "sk-provider-echo" not in response.text
+        assert events[-1] == "[DONE]"
+
+    def test_a_moderation_refusal_blames_the_request(self, client, mock_retriever, hosted_llm):
+        """Review of #353: OpenRouter answers 403 when moderation flags a question; the
+        event says the request was refused instead of naming the API key.
+        """
+        hosted_llm.status = 403
+        hosted_llm.reply = (
+            '{"error": {"code": 403, "message": "flagged", '
+            '"metadata": {"reasons": ["harassment"], "flagged_input": "sk-provider-echo"}}}'
+        )
+
+        with patch("backend.app.api.routes.ask.get_retriever", return_value=mock_retriever):
+            response = client.post(
+                "/api/v1/ask/stream",
+                json={"question": "What is photosynthesis?", "use_kg_expansion": False},
+            )
+
+        events = _parse_sse_events(response.text)
+        [error] = [e for e in events if isinstance(e, dict) and e.get("type") == "error"]
+        assert error["content"] == "The LLM provider's moderation refused this request (HTTP 403)"
+        assert "sk-provider-echo" not in response.text
+
+
+@pytest.mark.unit
+class TestStreamHostedModelNotConfigured:
+    """Review of #353: a hosted model without a key names it in the `error` event."""
+
+    def test_error_event_names_the_missing_key(
+        self, client, mock_retriever, hosted_llm, monkeypatch
+    ):
+        from backend.app.core.settings import settings
+
+        monkeypatch.setattr(settings, "openrouter_api_key", "")
+
+        with patch("backend.app.api.routes.ask.get_retriever", return_value=mock_retriever):
+            response = client.post(
+                "/api/v1/ask/stream",
+                json={"question": "What is photosynthesis?", "use_kg_expansion": False},
+            )
+
+        events = _parse_sse_events(response.text)
+        [error] = [e for e in events if isinstance(e, dict) and e.get("type") == "error"]
+        assert error["content"] == "OPENROUTER_API_KEY is not set"
+        assert events[-1] == "[DONE]"
+        assert hosted_llm.requests == []

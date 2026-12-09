@@ -16,6 +16,7 @@ from loguru import logger
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from backend.app.api.llm_errors import llm_unavailable
 from backend.app.api.validators import (
     NonBlankStr,
     SearchQueryStr,
@@ -348,7 +349,8 @@ async def query_graph_natural_language(request: Request, body: GraphQueryRequest
 
     Requests to modify the graph ("delete all nodes", raw Cypher write clauses)
     are rejected with 400. A query the model generated that Neo4j cannot run answers
-    502; an unavailable LLM or Neo4j answers 503.
+    502; an unavailable LLM or Neo4j answers 503. A hosted provider that rejects the
+    configured key or model answers 503 with the setting to fix, with `preview_only` too.
     """
     # Route-level guard: reject requests with obvious write/destructive intent
     if _is_destructive_request(body.question):
@@ -397,7 +399,7 @@ async def query_graph_natural_language(request: Request, body: GraphQueryRequest
         raise HTTPException(status_code=502, detail="The model generated an invalid query") from e
     except (LLMGenerationError, LLMConnectionError) as e:
         logger.exception("LLM failed during graph query: {}", e)
-        raise HTTPException(status_code=503, detail="LLM service temporarily unavailable") from e
+        raise llm_unavailable(e) from e
     except Exception as e:
         logger.exception("Graph query error: {}", e)
         raise HTTPException(status_code=500, detail="An internal error occurred") from e

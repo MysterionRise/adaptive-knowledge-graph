@@ -409,6 +409,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     the API. The seeded demo learner's strong areas now have the answers the
     band asks for. The `/student/mastery` description states the parameters
     and the real range, [0.1, 0.99] in BKT mode (it said [0.1, 1.0]).
+- A hosted model whose provider rejects the key or the model is reported as such
+  ([#353](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/353)).
+  With `LLM_MODE=remote`, `/health/ready` and Demo Status reported the model as
+  ready whenever a key and a model were set, so a rejected key or an unknown
+  model showed up with the first question, as "temporarily unavailable". They
+  now send the provider a small chat completion (16 tokens at most), built like
+  a real call. The result is kept for five minutes, or one minute after a
+  failure, so the model answers at most 12 checks an hour, and only while
+  something polls. A provider 400 (OpenRouter's answer to an unknown model ID),
+  401, 402, 403 or 404, or no key or model, makes `/health/ready` answer 503 and
+  Demo Status not ready, with the setting to fix (`OPENROUTER_API_KEY`,
+  `OPENROUTER_MODEL` or `OPENROUTER_SEND_TEMPERATURE`); a 429, 5xx or timeout
+  shows as degraded. The same rejection on a real call (a 401, 402, 403, 404 or
+  a 400 naming an unknown model), and a real call without a key or a model
+  (which sends nothing), answers 503 naming that setting on `/ask`,
+  `/ask/stream` (in its `error` event), both quiz routes and `/graph/query`,
+  whose preview answered 200 without a query before. Readiness shows a
+  rejection at once, except a 403, which OpenRouter also sends when its
+  moderation flags a question: that one says the request was refused, and
+  readiness is left to its own check. A 402 that only real calls get (credit
+  left for the check's 16 tokens, not for an answer) shows for a minute after
+  each such call. Recommendations still drop only the deep dive. Provider
+  errors on answers and quizzes name the configured host instead of
+  "OpenRouter"; clients never see the provider's reply, and it is logged cut to
+  500 characters (on graph queries only for a rejection). The
+  `your_api_key_here` placeholder of `.env.example` counts as no key, and the
+  template now leaves the key empty. Local mode is unchanged. Hybrid mode sends
+  nothing new and answers as before while its models work; a fallback call or a
+  graph query (graph queries always use the hosted model in hybrid mode) that
+  the provider rejects, or a graph query without a key or a model, now names
+  the setting as in remote mode. A hybrid fallback without a key or a model is
+  skipped, and Ollama's error is reported, still as "temporarily unavailable".
 - Hosted Claude 5.x models through Anthropic's OpenAI-compatible endpoint
   answered every request with HTTP 400 ("`temperature` is deprecated for this
   model"), so answers, quizzes, recommendations and graph queries all failed

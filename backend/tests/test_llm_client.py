@@ -21,7 +21,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 import pytest
 
-from backend.app.core.exceptions import LLMConnectionError, LLMGenerationError, LLMTimeoutError
+from backend.app.core.exceptions import (
+    LLMConnectionError,
+    LLMGenerationError,
+    LLMNotConfiguredError,
+    LLMProviderRejectedError,
+    LLMTimeoutError,
+)
 from backend.app.nlp import llm_client as llm_client_module
 from backend.app.nlp.llm_client import (
     LLMClient,
@@ -337,21 +343,44 @@ class TestGenerateOpenRouter:
 
     @pytest.mark.asyncio
     async def test_error_status_raises_generation_error(self):
-        """Non-200 status should raise LLMGenerationError."""
+        """Non-200 status should raise LLMGenerationError.
+
+        The message names the configured host, not "OpenRouter" (OPENROUTER_BASE_URL can
+        point at any provider), and leaves the provider's reply to the log (#353).
+        """
         client = _make_client(mode="remote", api_key="sk-test-123")
         mock_response = _mock_aiohttp_response(status=429, text_data="Rate limit exceeded")
         mock_session = _mock_aiohttp_session(mock_response)
 
         with patch("aiohttp.ClientSession", return_value=mock_session):
-            with pytest.raises(LLMGenerationError, match="OpenRouter API error"):
+            with pytest.raises(
+                LLMGenerationError, match=r"^LLM provider openrouter\.ai error \(429\)$"
+            ) as excinfo:
                 await client._generate_openrouter("prompt", None, 0.1, 1024)
 
+        assert not isinstance(excinfo.value, LLMProviderRejectedError)
+
     @pytest.mark.asyncio
-    async def test_missing_api_key_raises_generation_error(self):
-        """Empty API key should raise LLMGenerationError immediately."""
+    async def test_missing_api_key_names_the_setting(self):
+        """An empty key raises a configuration error that names OPENROUTER_API_KEY, before
+        any HTTP call (#353 review: it read "LLM service temporarily unavailable").
+        """
         client = _make_client(mode="remote", api_key="")
-        with pytest.raises(LLMGenerationError, match="API key not configured"):
-            await client._generate_openrouter("prompt", None, 0.1, 1024)
+        with patch("aiohttp.ClientSession") as session_cls:
+            with pytest.raises(LLMNotConfiguredError, match=r"^OPENROUTER_API_KEY is not set$"):
+                await client._generate_openrouter("prompt", None, 0.1, 1024)
+
+        session_cls.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_missing_model_names_the_setting(self, llm_settings):
+        llm_settings.openrouter_model = ""
+        client = _make_client(mode="remote", model_name=None, api_key="sk-test")
+        with patch("aiohttp.ClientSession") as session_cls:
+            with pytest.raises(LLMNotConfiguredError, match=r"^OPENROUTER_MODEL is not set$"):
+                await client.generate("prompt")
+
+        session_cls.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_connection_error_raises_llm_connection_error(self):
@@ -427,6 +456,183 @@ class TestGenerateOpenRouter:
 
         call_kwargs = mock_session.post.call_args[1]
         assert call_kwargs["headers"]["Authorization"] == "Bearer sk-secret-key"
+
+
+@pytest.mark.unit
+class TestProviderRejection:
+    """A hosted provider's 401/402/403/404 is a configuration error (#353).
+
+    It used to surface as "OpenRouter API error (401): <reply>", which the routes reported
+    as "temporarily unavailable" and which named the wrong provider for other base URLs.
+    """
+
+    BASE_URL = "https://llm.example.test/v1"
+    REPLY = '{"error": {"message": "invalid x-api-key sk-provider-echo"}}'
+
+    async def _call(self, client, stream: bool) -> None:
+        if stream:
+            async for _ in client._stream_openrouter("prompt", None, 0.1, 1024):
+                pass  # pragma: no cover
+        else:
+            await client._generate_openrouter("prompt", None, 0.1, 1024)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("stream", [False, True], ids=["generate", "stream"])
+    @pytest.mark.parametrize(
+        ("status", "setting"),
+        [
+            (401, "OPENROUTER_API_KEY"),
+            (402, "OPENROUTER_API_KEY"),
+            (403, "OPENROUTER_API_KEY"),
+            (404, "OPENROUTER_MODEL"),
+        ],
+    )
+    async def test_rejection_names_the_setting_and_logs_the_reply(
+        self, captured_logs, status, setting, stream
+    ):
+        llm_client_module.settings.openrouter_base_url = self.BASE_URL
+        client = _make_client(mode="remote", api_key="sk-configured-secret")
+        mock_session = _mock_aiohttp_session(
+            _mock_aiohttp_response(status=status, text_data=self.REPLY)
+        )
+
+        with patch("aiohttp.ClientSession", return_value=mock_session):
+            with pytest.raises(LLMProviderRejectedError) as excinfo:
+                await self._call(client, stream)
+
+        error = excinfo.value
+        assert (error.status, error.host) == (status, "llm.example.test")
+        assert isinstance(error, LLMGenerationError)  # every route still catches it
+        message = str(error)
+        assert setting in message and f"HTTP {status}" in message
+        for leaked in ("sk-configured-secret", "sk-provider-echo", "llm.example.test"):
+            assert leaked not in message
+        record = next(m.record for m in captured_logs if "rejected the configured" in m)
+        assert record["level"].name == "ERROR"
+        assert "llm.example.test" in record["message"]
+        assert "sk-provider-echo" in record["message"]  # the reply goes to the log only
+
+    @pytest.mark.asyncio
+    async def test_a_rejection_is_not_retried(self):
+        llm_client_module.settings.llm_retry_attempts = 3
+        client = _make_client(mode="remote", api_key="sk-test")
+        mock_session = _mock_aiohttp_session(_mock_aiohttp_response(status=401))
+
+        with patch("aiohttp.ClientSession", return_value=mock_session):
+            with pytest.raises(LLMProviderRejectedError):
+                await client._generate_openrouter("prompt", None, 0.1, 1024)
+
+        assert mock_session.post.call_count == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [400, 408, 429, 500, 503])
+    async def test_other_statuses_stay_generation_errors(self, status):
+        client = _make_client(mode="remote", api_key="sk-test")
+        mock_session = _mock_aiohttp_session(
+            _mock_aiohttp_response(status=status, text_data=self.REPLY)
+        )
+
+        with patch("aiohttp.ClientSession", return_value=mock_session):
+            with pytest.raises(LLMGenerationError) as excinfo:
+                await client._generate_openrouter("prompt", None, 0.1, 1024)
+
+        assert not isinstance(excinfo.value, LLMProviderRejectedError)
+        assert "sk-provider-echo" not in str(excinfo.value)
+
+    # OpenRouter's answer to a model ID it does not have: HTTP 400, not 404
+    UNKNOWN_MODEL_REPLY = (
+        '{"error": {"message": "example/no-such-model is not a valid model ID", "code": 400}}'
+    )
+    # OpenRouter's 403 when moderation flags the input of a moderated model
+    MODERATION_REPLY = (
+        '{"error": {"code": 403, "message": "example/model requires moderation", '
+        '"metadata": {"reasons": ["harassment"], "flagged_input": "sk-provider-echo...", '
+        '"provider_name": "Example", "model_slug": "example/model"}}}'
+    )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("stream", [False, True], ids=["generate", "stream"])
+    async def test_openrouter_unknown_model_400_is_a_model_rejection(self, captured_logs, stream):
+        """Review of #353: OpenRouter, the default OPENROUTER_BASE_URL, answers an unknown
+        model ID with 400, which used to read "temporarily unavailable".
+        """
+        llm_client_module.settings.openrouter_base_url = self.BASE_URL
+        client = _make_client(mode="remote", api_key="sk-test")
+        mock_session = _mock_aiohttp_session(
+            _mock_aiohttp_response(status=400, text_data=self.UNKNOWN_MODEL_REPLY)
+        )
+
+        with patch("aiohttp.ClientSession", return_value=mock_session):
+            with pytest.raises(LLMProviderRejectedError) as excinfo:
+                await self._call(client, stream)
+
+        error = excinfo.value
+        assert (error.status, error.reason) == (400, "model")
+        assert error.holds_for_every_call  # readiness may show it at once
+        assert str(error) == (
+            "The LLM provider does not know the configured model (HTTP 400); check "
+            "OPENROUTER_MODEL and OPENROUTER_BASE_URL"
+        )
+        record = next(m.record for m in captured_logs if "rejected the configured" in m)
+        assert record["level"].name == "ERROR"
+        assert "not a valid model ID" in record["message"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("stream", [False, True], ids=["generate", "stream"])
+    async def test_a_moderation_403_refuses_only_this_request(self, captured_logs, stream):
+        """Review of #353: OpenRouter's moderation answers 403 for a flagged question. That
+        is no key problem, so the message names no setting and readiness does not keep it.
+        """
+        llm_client_module.settings.openrouter_base_url = self.BASE_URL
+        client = _make_client(mode="remote", api_key="sk-test")
+        mock_session = _mock_aiohttp_session(
+            _mock_aiohttp_response(status=403, text_data=self.MODERATION_REPLY)
+        )
+
+        with patch("aiohttp.ClientSession", return_value=mock_session):
+            with pytest.raises(LLMProviderRejectedError) as excinfo:
+                await self._call(client, stream)
+
+        error = excinfo.value
+        assert (error.status, error.reason) == (403, "request")
+        assert not error.holds_for_every_call
+        assert str(error) == "The LLM provider's moderation refused this request (HTTP 403)"
+        record = next(m.record for m in captured_logs if "refused this request" in m)
+        assert record["level"].name == "WARNING"
+        assert "llm.example.test" in record["message"]
+
+    @pytest.mark.asyncio
+    async def test_a_plain_403_refuses_the_key_or_model_but_does_not_hold_for_every_call(self):
+        client = _make_client(mode="remote", api_key="sk-test")
+        mock_session = _mock_aiohttp_session(
+            _mock_aiohttp_response(status=403, text_data=self.REPLY)
+        )
+
+        with patch("aiohttp.ClientSession", return_value=mock_session):
+            with pytest.raises(LLMProviderRejectedError) as excinfo:
+                await client._generate_openrouter("prompt", None, 0.1, 1024)
+
+        assert excinfo.value.reason == "access"
+        assert "OPENROUTER_API_KEY" in str(excinfo.value)
+        assert not excinfo.value.holds_for_every_call
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [401, 503])
+    async def test_a_long_reply_is_logged_cut_to_500_characters(self, captured_logs, status):
+        """Review of #353: real calls logged the whole reply, the readiness check 500
+        characters; a proxy's HTML error page can be large.
+        """
+        client = _make_client(mode="remote", api_key="sk-test")
+        mock_session = _mock_aiohttp_session(
+            _mock_aiohttp_response(status=status, text_data="<html>" + "x" * 10_000)
+        )
+
+        with patch("aiohttp.ClientSession", return_value=mock_session):
+            with pytest.raises(LLMGenerationError):
+                await client._generate_openrouter("prompt", None, 0.1, 1024)
+
+        record = next(m.record for m in captured_logs if f"(HTTP {status})" in m)
+        assert record["message"].endswith(": <html>" + "x" * 494)
 
 
 # ===========================================================================
@@ -517,6 +723,32 @@ class TestHybridFallback:
                 tokens.append(token)
 
         assert tokens == ["fallback"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("missing", ["key", "model"])
+    async def test_no_fallback_without_a_key_or_model(self, llm_settings, missing):
+        """Without a key or a model the fallback cannot run: the local error is reported,
+        as before, not the missing setting of a fallback the user may never have wanted.
+        """
+        if missing == "model":
+            llm_settings.openrouter_model = ""
+        client = _make_client(mode="hybrid", api_key="" if missing == "key" else "sk-test")
+
+        with patch("aiohttp.ClientSession") as session_cls:
+            with patch.object(client, "_generate_ollama", new_callable=AsyncMock) as mock_local:
+                mock_local.side_effect = LLMConnectionError("connection refused")
+                with pytest.raises(LLMConnectionError, match="connection refused"):
+                    await client.generate("prompt")
+            with patch.object(
+                client,
+                "_stream_ollama",
+                side_effect=_failing_stream(LLMConnectionError("stream refused")),
+            ):
+                with pytest.raises(LLMConnectionError, match="stream refused"):
+                    async for _ in client.generate_stream("prompt"):
+                        pass  # pragma: no cover
+
+        session_cls.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_generate_local_succeeds_no_fallback(self):
@@ -758,22 +990,31 @@ class TestStreamOpenRouter:
         assert tokens == ["valid"]
 
     @pytest.mark.asyncio
-    async def test_missing_api_key_raises_generation_error(self):
-        """Empty API key should raise LLMGenerationError before any HTTP call."""
+    async def test_missing_api_key_names_the_setting(self):
+        """An empty key raises a configuration error naming the key before any HTTP call."""
         client = _make_client(mode="remote", api_key="")
-        with pytest.raises(LLMGenerationError, match="API key not configured"):
-            async for _ in client._stream_openrouter("prompt", None, 0.1, 1024):
-                pass  # pragma: no cover
+        with patch("aiohttp.ClientSession") as session_cls:
+            with pytest.raises(LLMNotConfiguredError, match=r"^OPENROUTER_API_KEY is not set$"):
+                async for _ in client._stream_openrouter("prompt", None, 0.1, 1024):
+                    pass  # pragma: no cover
+
+        session_cls.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_error_status_raises_generation_error(self):
-        """Non-200 status should raise LLMGenerationError."""
+        """Non-200 status should raise LLMGenerationError.
+
+        The message names the configured host, not "OpenRouter", and leaves the provider's
+        reply to the log (#353).
+        """
         client = _make_client(mode="remote", api_key="sk-test")
         mock_response = _mock_aiohttp_response(status=503, text_data="Service Unavailable")
         mock_session = _mock_aiohttp_session(mock_response)
 
         with patch("aiohttp.ClientSession", return_value=mock_session):
-            with pytest.raises(LLMGenerationError, match="OpenRouter API error"):
+            with pytest.raises(
+                LLMGenerationError, match=r"^LLM provider openrouter\.ai error \(503\)$"
+            ):
                 async for _ in client._stream_openrouter("prompt", None, 0.1, 1024):
                     pass  # pragma: no cover
 
