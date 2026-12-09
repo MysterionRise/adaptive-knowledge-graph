@@ -308,8 +308,14 @@ they may slip, and no domain tag waits for them.
   estimate is unfitted and client-reported.
 - **v0.4.0, done.** The counterfactual tests and the wording rule
   ([#210](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/210)),
-  and a policy interface with decision records
-  ([#306](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/306)).
+  a policy interface with decision records
+  ([#306](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/306)),
+  BKT constants chosen in a seeded simulation so that the estimate no longer
+  drifts upward ([#399](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/399)),
+  and "mastered" only with evidence, for a learner of its own per browser
+  ([#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)).
+  The difficulty band still asks for "hard" after two correct answers
+  ([#440](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/440)).
 - **v0.5.0.** A proposal for the re-seed
   ([#215](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/215)):
   keep the textbook's question sections, which carry their answer keys, out
