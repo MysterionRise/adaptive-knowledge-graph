@@ -280,6 +280,27 @@ class TestReadStudentEndpoints:
         }
         assert body["mastery_levels"]["Trade"] > 0.7  # the level alone is not enough
 
+    def test_profile_shows_the_level_the_answer_reply_showed(self, client, real_student_service):
+        """After one correct answer the reply says 0.615; a reload must not say 0.6146.
+
+        The reply to an answer rounds the level to 3 places. The profile sent it unrounded,
+        so the interface showed 62% right after the answer and 61% after a reload (#350).
+        """
+        reply = client.post(
+            "/api/v1/student/mastery",
+            params={"student_id": "learner_rounding"},
+            json={"concept": "Tariffs", "correct": True},
+        )
+        assert reply.status_code == 200, reply.text
+
+        profile = client.get("/api/v1/student/profile", params={"student_id": "learner_rounding"})
+
+        assert profile.status_code == 200
+        body = profile.json()
+        assert reply.json()["new_mastery"] == 0.615
+        assert body["mastery_levels"]["Tariffs"] == reply.json()["new_mastery"]
+        assert body["concepts"]["Tariffs"]["mastery_level"] == reply.json()["new_mastery"]
+
     def test_profile_of_a_new_learner_has_no_concepts(self, client, real_student_service):
         response = client.get("/api/v1/student/profile", params={"student_id": "nobody"})
 

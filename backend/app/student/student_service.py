@@ -223,14 +223,17 @@ class StudentService:
 
     @staticmethod
     def _to_response(profile: StudentProfile) -> StudentProfileResponse:
-        # Extract mastery levels as simple dict
+        # Levels are rounded to 3 places, as in the reply to an answer (update_mastery), so a
+        # page shows the same percentage after an answer and after a reload (0.6146 is 61%,
+        # 0.615 is 62%). The band is decided on the stored, unrounded level.
         mastery_levels = {
-            concept: mastery.mastery_level for concept, mastery in profile.mastery_map.items()
+            concept: round(mastery.mastery_level, 3)
+            for concept, mastery in profile.mastery_map.items()
         }
 
         concepts = {
             concept: ConceptProgress(
-                mastery_level=mastery.mastery_level,
+                mastery_level=round(mastery.mastery_level, 3),
                 attempts=mastery.attempts,
                 correct_attempts=mastery.correct_attempts,
                 mastery_band=mastery.mastery_band,

@@ -350,7 +350,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     level of at least 0.7, so in this band two correct answers no longer
     count. `/student/mastery` returns `correct_attempts` and `mastery_band`;
     `/student/profile` adds `concepts`, with each concept's level, answer
-    counts and band (`mastery_levels` stays). The interface still bands the
+    counts and band (`mastery_levels` stays). The profile rounds levels to 3
+    places, as the reply to an answer does, so a page no longer shows 62%
+    right after an answer and 61% after a reload. The interface still bands the
     level alone (0.7 and above shows "Mastered") until it reads this band from
     the API. The seeded demo learner's strong areas now have the answers the
     band asks for. The `/student/mastery` description states the parameters
