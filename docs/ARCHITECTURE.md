@@ -21,7 +21,7 @@ FastAPI (all routes under /api/v1 except health)
   - /graph/*, /concepts/* and /learning-path/*
   - /retrieve (retrieval only, for evaluations)
   - /subjects/*
-  - /demo/status and /demo/provenance
+  - /demo/status, /demo/deployment and /demo/provenance
   - /health, /health/ready and /health/live
 
 Data and model services

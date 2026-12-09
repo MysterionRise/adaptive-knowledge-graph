@@ -318,6 +318,13 @@ describe('ApiClient', () => {
 
       await expect(client.getDemoStatus()).resolves.toEqual(status);
     });
+
+    it('fetches the deployment details', async () => {
+      const deployment = { llm_mode: 'remote', hosted_llm: true };
+      api.on('GET /api/v1/demo/deployment', json(deployment));
+
+      await expect(client.getDeployment()).resolves.toEqual(deployment);
+    });
   });
 
   describe('cancellation', () => {

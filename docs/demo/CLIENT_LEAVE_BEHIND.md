@@ -4,10 +4,12 @@ A one-page summary to hand out after a demo.
 
 ## What it is
 
-Adaptive Knowledge Graph is a local prototype for AI over approved learning
-content. It combines KG-aware retrieval, traceable citations, graph
+Adaptive Knowledge Graph is a local-first prototype for AI over approved
+learning content. It combines KG-aware retrieval, traceable citations, graph
 exploration, generated quizzes with a mastery estimate and live evaluation
-signals. The demo runs on OpenStax textbooks and synthetic learners.
+signals. The demo runs on OpenStax textbooks and synthetic learners, with a
+local language model by default or a hosted one
+([Hosted model](#hosted-model)).
 
 ## Why it matters
 
@@ -39,9 +41,18 @@ flowchart LR
     A["Next.js UI"] --> B["FastAPI API"]
     B --> C["Neo4j knowledge graph"]
     B --> D["OpenSearch hybrid retrieval"]
-    B --> E["Ollama local LLM"]
+    B --> E["LLM: Ollama (local, default) or a hosted provider"]
     B --> F["SQLite synthetic learner profiles"]
 ```
+
+## Hosted model
+
+The demo may have used a hosted model instead of the local one; the
+presenter names it, and the demo status page shows it. In that setup the
+questions, the quiz topics and the retrieved textbook excerpts go to the
+hosted provider, while the knowledge graph database, the search indexes and
+the learner profiles stay on the machine. The default setting
+(`PRIVACY_LOCAL_ONLY=true`) refuses any hosted provider.
 
 ## A possible pilot
 

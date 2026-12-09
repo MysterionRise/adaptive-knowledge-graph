@@ -340,8 +340,36 @@ describe('DemoStatusPage', () => {
     render(<DemoStatusPage />);
 
     await screen.findByText('Demo ready');
-    expect(screen.getByText('Local LLM (Ollama)')).toBeInTheDocument();
+    // The label was "Local LLM (Ollama)"; it names no kind of model since #362, because the
+    // page cannot tell whether a local or a hosted model answers
+    expect(screen.getByText('Language model ready')).toBeInTheDocument();
     expect(screen.getByText('Golden set fresh')).toBeInTheDocument();
+  });
+
+  it('makes no local claim when a hosted model answers', async () => {
+    (apiClient.getDemoStatus as jest.Mock).mockResolvedValue({
+      ...readyStatus,
+      positioning:
+        'Controlled OpenStax client demo using a hosted LLM (llm.example.test); not production certification infrastructure.',
+      services: {
+        neo4j: { status: 'ok', latency_ms: 12.3 },
+        opensearch: { status: 'ok', latency_ms: 8.1 },
+        ollama: {
+          status: 'ok',
+          message: 'remote model vendor/hosted-model-x via llm.example.test (PRIVACY_LOCAL_ONLY=false)',
+        },
+      },
+    });
+
+    const { container } = render(<DemoStatusPage />);
+
+    await screen.findByText('Demo ready');
+    expect(
+      screen.getByRole('heading', { level: 2, name: /using a hosted LLM \(llm\.example\.test\)/ })
+    ).toBeInTheDocument();
+    // The cards without a message (Neo4j and OpenSearch) say the service is available
+    expect(screen.getAllByText('Service is available.')).toHaveLength(2);
+    expect(container.textContent).not.toMatch(/\blocal\b/i);
   });
 
   it('labels the language model service card', async () => {

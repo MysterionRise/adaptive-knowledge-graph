@@ -23,6 +23,7 @@ import {
 import type {
   AdaptiveQuiz,
   DemoStatusResponse,
+  DeploymentResponse,
   GraphData,
   GraphStats,
   LearningPathResponse,
@@ -450,10 +451,18 @@ class ApiClient {
   }
 
   /**
-   * Get the readiness of the local demo stack.
+   * Get the readiness of the demo stack.
    */
   async getDemoStatus({ signal }: RequestOptions = {}): Promise<DemoStatusResponse> {
     const { data } = await this.http.get<DemoStatusResponse>('/demo/status', { signal });
+    return data;
+  }
+
+  /**
+   * Get which language model answers (the model and version only outside production).
+   */
+  async getDeployment({ signal }: RequestOptions = {}): Promise<DeploymentResponse> {
+    const { data } = await this.http.get<DeploymentResponse>('/demo/deployment', { signal });
     return data;
   }
 }

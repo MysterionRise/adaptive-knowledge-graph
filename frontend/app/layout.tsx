@@ -9,7 +9,7 @@ export const metadata: Metadata = {
     template: "%s | Adaptive Knowledge Graph",
   },
   description:
-    "Open-source, local-first adaptive learning demo: a knowledge graph, hybrid retrieval and a local LLM answer questions and generate quizzes over OpenStax textbooks.",
+    "Open-source, local-first adaptive learning demo: a knowledge graph, hybrid retrieval and a language model (local by default) answer questions and generate quizzes over OpenStax textbooks.",
 };
 
 export default function RootLayout({

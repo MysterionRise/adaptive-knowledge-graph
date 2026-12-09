@@ -1,7 +1,8 @@
 # Adaptive Knowledge Graph
 
 A local-first AI tutor for open textbooks: knowledge-graph-enhanced retrieval
-with cited answers and generated quizzes, running entirely on your own machine.
+with cited answers and generated quizzes, running entirely on your own machine
+by default, or with a hosted language model that you configure.
 
 [![CI](https://github.com/MysterionRise/adaptive-knowledge-graph/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/MysterionRise/adaptive-knowledge-graph/actions/workflows/ci.yaml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -43,7 +44,10 @@ ideas on top of that structure:
 
 Everything runs **local-first**. With the default `PRIVACY_LOCAL_ONLY=true`,
 questions and textbook excerpts go only to your own Ollama server, and learner
-data stays in a local SQLite file.
+data stays in a local SQLite file. A hosted model is opt-in (`LLM_MODE=remote`
+or `hybrid` with `PRIVACY_LOCAL_ONLY=false`): questions and retrieved excerpts
+can then go to its provider, and the demo status page names the model that
+answers (the About page too, outside `APP_ENV=production`).
 
 ## Features
 
