@@ -323,12 +323,14 @@ def _subject_statuses() -> list[DemoSubjectStatus]:
 MAX_EVAL_ERRORS_SHOWN = 3
 
 
-def _answering_model() -> str:
+def _answering_model(app_settings: Settings | None = None) -> str:
     """The LLM this server answers with: the hosted model in remote mode, else Ollama's.
 
-    The same value /demo/provenance reports, so a report records it as its model.
+    The same value /demo/provenance reports, so a report records it as its model, and the one
+    /demo/deployment names (in hybrid mode the local model, with the hosted one as fallback).
     """
-    return settings.openrouter_model if settings.llm_mode == "remote" else settings.llm_local_model
+    current = app_settings or settings
+    return current.openrouter_model if current.llm_mode == "remote" else current.llm_local_model
 
 
 def _arm_counts(results: object, metric: str) -> EvalArms | None:
@@ -557,9 +559,7 @@ async def get_deployment(request: Request) -> DeploymentResponse:
     return DeploymentResponse(
         llm_mode=app_settings.llm_mode,
         hosted_llm=hosted,
-        model=app_settings.openrouter_model
-        if app_settings.llm_mode == "remote"
-        else app_settings.llm_local_model,
+        model=_answering_model(app_settings),
         provider_host=_provider_host(app_settings) if hosted else None,
         app_version=app_settings.app_version,
     )
