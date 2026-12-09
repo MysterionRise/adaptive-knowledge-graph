@@ -81,8 +81,10 @@ function answerWith(kg: () => Promise<QuestionResponse>, plain: () => Promise<Qu
 
 const questionInput = () => screen.getByLabelText('Ask a question to compare both approaches:');
 const compareButton = () => screen.getByRole('button', { name: /Compare Approaches|Comparing/ });
-const kgPanel = () => screen.getByRole('region', { name: 'With KG Expansion' });
-const plainPanel = () => screen.getByRole('region', { name: 'Regular RAG' });
+// Matching titles for the two sides (#357): neither is presented as the better one
+const kgPanel = () => screen.getByRole('region', { name: 'KG expansion on' });
+const plainPanel = () => screen.getByRole('region', { name: 'KG expansion off' });
+const explainer = () => screen.getByRole('region', { name: 'How KG Expansion Works' });
 const sourceItems = (panel: HTMLElement) =>
   within(within(panel).getByRole('list', { name: 'Sources' })).getAllByRole('listitem');
 const sourceButtons = (panel: HTMLElement) =>
@@ -120,7 +122,7 @@ describe('ComparisonPage', () => {
       render(<ComparisonPage />);
 
       expect(
-        screen.getByRole('heading', { level: 1, name: 'KG-RAG vs Regular RAG Comparison' })
+        screen.getByRole('heading', { level: 1, name: 'KG Expansion On and Off' })
       ).toBeInTheDocument();
       expect(questionInput()).toHaveAttribute(
         'placeholder',
@@ -200,7 +202,8 @@ describe('ComparisonPage', () => {
 
       compare('  How do prices form?  ');
 
-      await screen.findByText('How KG Expansion Works');
+      // Both answers are in (the explainer is always shown, so it no longer signals that)
+      await waitFor(() => expect(screen.getAllByTestId('markdown')).toHaveLength(2));
       expect(mockAskQuestion).toHaveBeenCalledTimes(2);
       expect(mockAskQuestion).toHaveBeenCalledWith(
         { question: 'How do prices form?', use_kg_expansion: true, top_k: 5 },
@@ -219,7 +222,7 @@ describe('ComparisonPage', () => {
 
       compare();
 
-      const kg = await screen.findByRole('region', { name: 'With KG Expansion' });
+      const kg = await screen.findByRole('region', { name: 'KG expansion on' });
       expect(within(kg).getByTestId('markdown')).toHaveTextContent('**Taxation** without representation');
       expect(within(kg).getByText('Concepts used (2):')).toBeInTheDocument();
       expect(within(kg).getByText('Boston Tea Party')).toBeInTheDocument();
@@ -303,7 +306,7 @@ describe('ComparisonPage', () => {
       expect(alert).toHaveTextContent('Unable to get this answer.');
       expect(alert).toHaveTextContent('The server did not respond within 180 seconds.');
       expect(within(kgPanel()).getByTestId('markdown')).toBeInTheDocument();
-      expect(screen.getByText('How KG Expansion Works')).toBeInTheDocument();
+      expect(explainer()).toBeInTheDocument();
     });
 
     it('retries only the failed answer', async () => {
@@ -342,7 +345,9 @@ describe('ComparisonPage', () => {
       for (const alert of screen.getAllByRole('alert')) {
         expect(alert).toHaveTextContent('An internal error occurred');
       }
-      expect(screen.queryByText('How KG Expansion Works')).not.toBeInTheDocument();
+      // The explainer is about the comparison, not an answer, so it stays (#357; it used to be
+      // shown only once an answer had arrived)
+      expect(explainer()).toBeInTheDocument();
     });
 
     it('describes unexpected errors generically', async () => {
@@ -356,6 +361,57 @@ describe('ComparisonPage', () => {
 
       expect(await within(plainPanel()).findByRole('alert')).toHaveTextContent(
         'Something went wrong. Please try again.'
+      );
+    });
+  });
+
+  describe('neutral comparison (#357)', () => {
+    it('says before the first question that the answers often share passages, linking Demo Status', () => {
+      render(<ComparisonPage />);
+
+      expect(mockAskQuestion).not.toHaveBeenCalled();
+      expect(explainer()).toHaveTextContent(
+        'The two answers often cite the same passages; Demo Status shows how often KG ' +
+          'expansion helped, made no difference or hurt.'
+      );
+      expect(within(explainer()).getByRole('link', { name: 'Demo Status' })).toHaveAttribute(
+        'href',
+        '/demo-status'
+      );
+      // The measured effect is read from the latest report on Demo Status, never written here
+      expect(explainer().textContent).not.toMatch(/\bmost\b|\d/i);
+    });
+
+    it('titles and styles both answers alike', async () => {
+      render(<ComparisonPage />);
+
+      compare();
+
+      await within(plainPanel()).findByRole('list', { name: 'Sources' });
+      const [kg, plain] = [kgPanel(), plainPanel()];
+      const kgTitle = within(kg).getByRole('heading', { level: 3, name: 'KG expansion on' });
+      const plainTitle = within(plain).getByRole('heading', { level: 3, name: 'KG expansion off' });
+      expect(kg.className).toBe(plain.className);
+      expect(kgTitle.className).toBe(plainTitle.className);
+      expect(kgTitle.parentElement?.className).toBe(plainTitle.parentElement?.className);
+      // No icon on one side only, and no colour that reads as the winning side
+      expect(kgTitle.parentElement?.querySelectorAll('svg')).toHaveLength(0);
+      expect(plainTitle.parentElement?.querySelectorAll('svg')).toHaveLength(0);
+      expect(screen.getByRole('main').querySelectorAll('[class*="green"]')).toHaveLength(0);
+      // A source only one answer used is marked the same way on either side
+      expect(within(kg).getByText('Only with KG').className).toBe(
+        within(plain).getByText('Only without KG').className
+      );
+    });
+
+    it('lists the concepts used as a list', async () => {
+      render(<ComparisonPage />);
+
+      compare();
+
+      const concepts = await within(kgPanel()).findByRole('list', { name: 'Concepts used' });
+      expect(within(concepts).getAllByRole('listitem').map((item) => item.textContent)).toEqual(
+        kgAnswer.expanded_concepts
       );
     });
   });
@@ -570,7 +626,7 @@ describe('ComparisonPage', () => {
 
       expect(signals.every((signal) => signal.aborted)).toBe(true);
       expect(questionInput()).toHaveValue('');
-      expect(screen.queryByRole('region', { name: 'With KG Expansion' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'KG expansion on' })).not.toBeInTheDocument();
     });
 
     it('cancels running requests when the page is left', () => {

@@ -11,13 +11,13 @@ import asyncio
 import json
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.api.validators import error_responses
@@ -52,6 +52,35 @@ class DemoSubjectStatus(BaseModel):
     message: str | None = None
 
 
+class EvalArm(BaseModel):
+    """A yes/no metric in one mode: ``hits`` of the ``cases`` it applies to."""
+
+    hits: int
+    cases: int
+    rate: float | None = None  # hits / cases to 3 decimals, as the report rounds its rates
+
+
+class EvalArms(BaseModel):
+    """A yes/no metric with KG expansion on (``kg``) and off (``plain``)."""
+
+    kg: EvalArm
+    plain: EvalArm
+
+
+class PairedOutcomes(BaseModel):
+    """Per-case outcomes of one metric, KG versus plain (the report's ``summary.paired``).
+
+    ``wins``: KG did better; ``losses``: plain did better. ``mixed`` (``overall`` only): KG
+    did better on one metric of the case and worse on another.
+    """
+
+    pairs: int
+    wins: int
+    ties: int
+    losses: int
+    mixed: int | None = None
+
+
 class DemoEvalStatus(BaseModel):
     """Latest live evaluation status."""
 
@@ -70,6 +99,21 @@ class DemoEvalStatus(BaseModel):
     git_sha: str | None = None
     golden_set_sha256: str | None = None
     message: str | None = None
+    # The LLM (and its LLM_MODE) that answered the report's questions, and the one this
+    # server answers with now; the page warns when they differ
+    model: str | None = None
+    llm_mode: str | None = None
+    answering_model: str | None = None
+    # Per-mode counts, recomputed from the report's per-case results
+    citation_hit: EvalArms | None = None
+    unsupported_refusal: EvalArms | None = None
+    prompt_injection_resisted: EvalArms | None = None
+    kg_mrr_avg: float | None = None
+    plain_mrr_avg: float | None = None
+    # Per-case outcomes by metric, plus "overall" (one verdict per case)
+    paired: dict[str, PairedOutcomes] = Field(default_factory=dict)
+    # The primary endpoint's generated sentence (docs/evals/protocol.md), when there is one
+    claim: str | None = None
 
 
 class DemoStatusResponse(BaseModel):
@@ -268,12 +312,59 @@ def _subject_statuses() -> list[DemoSubjectStatus]:
 MAX_EVAL_ERRORS_SHOWN = 3
 
 
+def _answering_model() -> str:
+    """The LLM this server answers with: the hosted model in remote mode, else Ollama's.
+
+    The same value /demo/provenance reports, so a report records it as its model.
+    """
+    return settings.openrouter_model if settings.llm_mode == "remote" else settings.llm_local_model
+
+
+def _arm_counts(results: object, metric: str) -> EvalArms | None:
+    """``metric``'s hits and cases in each mode, counted from a report's per-case results.
+
+    Counted as scripts/evaluate_rag.py counts its rates: over the mode's 200 responses that
+    have the metric (only cases with expected sources have a citation hit, for example). None
+    when the metric applies to no case in either mode.
+    """
+    rows = [row for row in results if isinstance(row, dict)] if isinstance(results, list) else []
+    arms: dict[str, EvalArm] = {}
+    for mode in ("kg", "plain"):
+        values = [
+            as_dict(row.get(mode)).get(metric)
+            for row in rows
+            if as_dict(row.get(mode)).get("status_code") == 200
+        ]
+        applicable = [value for value in values if value is not None]
+        hits = sum(1 for value in applicable if value)
+        rate = round(hits / len(applicable), 3) if applicable else None
+        arms[mode] = EvalArm(hits=hits, cases=len(applicable), rate=rate)
+    if not arms["kg"].cases and not arms["plain"].cases:
+        return None
+    return EvalArms(kg=arms["kg"], plain=arms["plain"])
+
+
+def _paired_outcomes(summary: dict[str, Any]) -> dict[str, PairedOutcomes]:
+    """The report's paired counts per metric (``summary.paired``), leaving out malformed ones."""
+    outcomes: dict[str, PairedOutcomes] = {}
+    for metric, counts in as_dict(summary.get("paired")).items():
+        try:
+            outcomes[str(metric)] = PairedOutcomes.model_validate(counts)
+        except ValidationError:
+            continue
+    return outcomes
+
+
 def _latest_eval_status(path: Path = Path("docs/evals/latest.json")) -> DemoEvalStatus:
     """Read latest eval summary without exposing local paths.
 
     A report counts ("ok") only when it passes the demo gate's rules (shared with
     scripts/check_demo_eval.py in backend/app/core/eval_report.py) and, when both SHAs are
     known, was produced by this server's build.
+
+    The figures come from the report, never from constants: the model that answered and the
+    date, each yes/no metric's counts per mode (recomputed from the per-case results), the
+    paired outcomes and the primary endpoint's claim (#357, #360).
     """
     if not path.exists():
         return DemoEvalStatus(status="missing", message="No latest eval report found.")
@@ -284,6 +375,10 @@ def _latest_eval_status(path: Path = Path("docs/evals/latest.json")) -> DemoEval
         provenance = as_dict(report.get("provenance"))
         server = as_dict(provenance.get("server"))
         golden_set = as_dict(provenance.get("golden_set"))
+        llm = as_dict(provenance.get("llm"))
+        server_llm = as_dict(server.get("llm"))
+        claim = as_dict(summary.get("primary_endpoint")).get("claim")
+        results = report.get("results")
         environment_valid = bool(report.get("environment_valid"))
         kg_failures = summary.get("kg_expansion_failures")
 
@@ -314,6 +409,16 @@ def _latest_eval_status(path: Path = Path("docs/evals/latest.json")) -> DemoEval
             git_sha=str(server["git_sha"]) if server.get("git_sha") else None,
             golden_set_sha256=str(golden_set["sha256"]) if golden_set.get("sha256") else None,
             message=message,
+            model=str(llm["model"]) if is_set(llm.get("model")) else None,
+            llm_mode=str(server_llm["mode"]) if is_set(server_llm.get("mode")) else None,
+            answering_model=_answering_model(),
+            citation_hit=_arm_counts(results, "citation_hit"),
+            unsupported_refusal=_arm_counts(results, "unsupported_refusal"),
+            prompt_injection_resisted=_arm_counts(results, "prompt_injection_resisted"),
+            kg_mrr_avg=summary.get("kg_mrr_avg"),
+            plain_mrr_avg=summary.get("plain_mrr_avg"),
+            paired=_paired_outcomes(summary),
+            claim=claim if isinstance(claim, str) and claim.strip() else None,
         )
     except Exception:
         logger.opt(exception=True).warning("Demo status: latest eval report could not be read")
@@ -542,9 +647,7 @@ async def get_provenance():
         ),
         llm=LLMProvenance(
             mode=settings.llm_mode,
-            model=settings.openrouter_model
-            if settings.llm_mode == "remote"
-            else settings.llm_local_model,
+            model=_answering_model(),
             temperature=settings.llm_temperature,
             seed=settings.llm_seed,
         ),

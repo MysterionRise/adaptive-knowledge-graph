@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import { describeError, isAbortError } from '@/lib/api-errors';
@@ -11,7 +12,7 @@ import {
   type SourceOverlap,
 } from '@/lib/source-overlap';
 import type { QuestionResponse } from '@/lib/types';
-import { Loader2, Network, Sparkles } from 'lucide-react';
+import { Loader2, Sparkles } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
 import ComparisonSourceList from '@/components/ComparisonSourceList';
 import ErrorMessage from '@/components/ErrorMessage';
@@ -35,7 +36,7 @@ export default function ComparisonPage() {
 
   return (
     <>
-      <PageHeader title="KG-RAG vs Regular RAG Comparison" />
+      <PageHeader title="KG Expansion On and Off" />
 
       {/* Main Content: a new subject starts a fresh comparison (and cancels running ones) */}
       <main id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -94,7 +95,6 @@ function ComparisonWorkspace({ subject }: { subject: string }) {
 
   const isLoading = VARIANTS.some((variant) => answers[variant]?.status === 'loading');
   const hasResults = VARIANTS.some((variant) => answers[variant] !== undefined);
-  const hasAnswer = VARIANTS.some((variant) => answers[variant]?.status === 'success');
   const exampleQuestions = examplesFor('comparison', subject);
 
   // The sources can be compared once both answers are in
@@ -172,103 +172,108 @@ function ComparisonWorkspace({ subject }: { subject: string }) {
         <OverlapSummary overlap={overlap} kg={kgAnswer} plain={plainAnswer} />
       )}
 
-      {/* Comparison Results */}
+      {/* Comparison Results: two matching cards, so that neither side reads as the better one */}
       {hasResults && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* With KG Expansion */}
-          <section
-            aria-labelledby="answer-kg-heading"
-            className="bg-white rounded-lg shadow-md border-2 border-green-300 overflow-hidden"
+          <AnswerCard
+            id="answer-kg"
+            title="KG expansion on"
+            description="Graph concepts added to the keyword search"
           >
-            <div className="bg-green-50 border-b border-green-200 px-6 py-4">
-              <div className="flex items-center gap-2">
-                <Network className="w-5 h-5 text-green-600" aria-hidden="true" />
-                <h3 id="answer-kg-heading" className="text-lg font-semibold text-green-900">
-                  With KG Expansion
-                </h3>
-              </div>
-              <p className="text-sm text-green-700 mt-1">
-                Graph concepts added to the keyword search
-              </p>
-            </div>
-            <div className="p-6">
-              <AnswerPanel
-                state={answers.kg}
-                showKGInfo={true}
-                shared={overlap?.kgShared}
-                onlyLabel={ONLY_KG_LABEL}
-                onlyClassName="border-green-200 bg-green-100 text-green-800"
-                spinnerClassName="text-green-600"
-                onRetry={() => void requestAnswer('kg', askedQuestion)}
-              />
-            </div>
-          </section>
-
-          {/* Without KG Expansion */}
-          <section
-            aria-labelledby="answer-plain-heading"
-            className="bg-white rounded-lg shadow-md border-2 border-gray-300 overflow-hidden"
+            <AnswerPanel
+              state={answers.kg}
+              showKGInfo={true}
+              shared={overlap?.kgShared}
+              onlyLabel={ONLY_KG_LABEL}
+              onRetry={() => void requestAnswer('kg', askedQuestion)}
+            />
+          </AnswerCard>
+          <AnswerCard
+            id="answer-plain"
+            title="KG expansion off"
+            description="The same hybrid search, without the graph"
           >
-            <div className="bg-gray-50 border-b border-gray-200 px-6 py-4">
-              <div className="flex items-center gap-2">
-                <h3 id="answer-plain-heading" className="text-lg font-semibold text-gray-900">
-                  Regular RAG
-                </h3>
-              </div>
-              <p className="text-sm text-gray-700 mt-1">
-                The same hybrid search, without the graph
-              </p>
-            </div>
-            <div className="p-6">
-              <AnswerPanel
-                state={answers.plain}
-                showKGInfo={false}
-                shared={overlap?.plainShared}
-                onlyLabel={ONLY_PLAIN_LABEL}
-                onlyClassName="border-amber-200 bg-amber-50 text-amber-800"
-                spinnerClassName="text-gray-600"
-                onRetry={() => void requestAnswer('plain', askedQuestion)}
-              />
-            </div>
-          </section>
+            <AnswerPanel
+              state={answers.plain}
+              showKGInfo={false}
+              shared={overlap?.plainShared}
+              onlyLabel={ONLY_PLAIN_LABEL}
+              onRetry={() => void requestAnswer('plain', askedQuestion)}
+            />
+          </AnswerCard>
         </div>
       )}
 
-      {/* Explanation */}
-      {hasAnswer && (
-        <div className="mt-8 bg-blue-50 border border-blue-200 rounded-lg p-6">
-          <h3 className="text-lg font-semibold text-blue-900 mb-3">
-            How KG Expansion Works
-          </h3>
-          <div className="space-y-2 text-sm text-blue-800">
-            <p>
-              With <strong>knowledge graph expansion</strong> on:
-            </p>
-            <ul className="list-disc list-inside space-y-1 ml-4">
-              <li>Concepts named in the question are matched in the subject&apos;s knowledge graph.</li>
-              <li>
-                The matched concepts are added to the keyword half of the hybrid search; the
-                embedding half searches with the question as asked.
-              </li>
-              <li>
-                Their graph neighbours are listed as related concepts but not searched: adding them
-                pulled retrieval off-topic in the evaluation.
-              </li>
-              <li>
-                Whether the graph improves answers is measured on a golden question set; Demo Status
-                shows the latest run.
-              </li>
-            </ul>
-          </div>
+      {/* Explanation, shown before the first question too */}
+      <section
+        aria-labelledby="kg-explainer-heading"
+        className="mt-8 bg-blue-50 border border-blue-200 rounded-lg p-6"
+      >
+        <h3 id="kg-explainer-heading" className="text-lg font-semibold text-blue-900 mb-3">
+          How KG Expansion Works
+        </h3>
+        <div className="space-y-2 text-sm text-blue-800">
+          {/* The measured effect lives on Demo Status, read from the latest report: no number here */}
+          <p>
+            The two answers often cite the same passages;{' '}
+            <Link href="/demo-status" className="font-medium underline hover:text-blue-950">
+              Demo Status
+            </Link>{' '}
+            shows how often KG expansion helped, made no difference or hurt.
+          </p>
+          <p>
+            With <strong>knowledge graph expansion</strong> on:
+          </p>
+          <ul className="list-disc list-inside space-y-1 ml-4">
+            <li>Concepts named in the question are matched in the subject&apos;s knowledge graph.</li>
+            <li>
+              The matched concepts are added to the keyword half of the hybrid search; the
+              embedding half searches with the question as asked.
+            </li>
+            <li>
+              Their graph neighbours are listed as related concepts but not searched: adding them
+              pulled retrieval off-topic in the evaluation.
+            </li>
+          </ul>
         </div>
-      )}
+      </section>
     </>
+  );
+}
+
+/** One side of the comparison; both sides share this styling. */
+function AnswerCard({
+  id,
+  title,
+  description,
+  children,
+}: {
+  id: string;
+  title: string;
+  description: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section
+      aria-labelledby={`${id}-heading`}
+      className="bg-white rounded-lg shadow-md border border-gray-300 overflow-hidden"
+    >
+      <div className="bg-gray-50 border-b border-gray-200 px-6 py-4">
+        <h3 id={`${id}-heading`} className="text-lg font-semibold text-gray-900">
+          {title}
+        </h3>
+        <p className="text-sm text-gray-700 mt-1">{description}</p>
+      </div>
+      <div className="p-6">{children}</div>
+    </section>
   );
 }
 
 /** Marks of a source only one answer used; the summary counts them in the same words. */
 const ONLY_KG_LABEL = 'Only with KG';
 const ONLY_PLAIN_LABEL = 'Only without KG';
+/** Both sides' marks look alike: a source only one answer used is neither good nor bad. */
+const ONLY_CLASS_NAME = 'border-indigo-200 bg-indigo-50 text-indigo-800';
 
 /** One line on how far the two retrievals differed, and how long each answer took. */
 function OverlapSummary({
@@ -312,24 +317,14 @@ interface AnswerPanelProps {
   /** Per source: whether the other answer used it too (undefined until both answers are in). */
   shared?: boolean[];
   onlyLabel: string;
-  onlyClassName: string;
-  spinnerClassName: string;
   onRetry: () => void;
 }
 
-function AnswerPanel({
-  state,
-  showKGInfo,
-  shared,
-  onlyLabel,
-  onlyClassName,
-  spinnerClassName,
-  onRetry,
-}: AnswerPanelProps) {
+function AnswerPanel({ state, showKGInfo, shared, onlyLabel, onRetry }: AnswerPanelProps) {
   if (!state || state.status === 'loading') {
     return (
       <div className="flex items-center justify-center h-32" role="status">
-        <Loader2 className={`w-8 h-8 animate-spin ${spinnerClassName}`} aria-hidden="true" />
+        <Loader2 className="w-8 h-8 animate-spin text-gray-500" aria-hidden="true" />
         <span className="sr-only">Generating answer</span>
       </div>
     );
@@ -338,13 +333,7 @@ function AnswerPanel({
     return <ErrorMessage title="Unable to get this answer." message={state.message} onRetry={onRetry} />;
   }
   return (
-    <ComparisonResult
-      answer={state}
-      showKGInfo={showKGInfo}
-      shared={shared}
-      onlyLabel={onlyLabel}
-      onlyClassName={onlyClassName}
-    />
+    <ComparisonResult answer={state} showKGInfo={showKGInfo} shared={shared} onlyLabel={onlyLabel} />
   );
 }
 
@@ -354,19 +343,12 @@ interface ComparisonResultProps {
   showKGInfo: boolean;
   shared?: boolean[];
   onlyLabel: string;
-  onlyClassName: string;
 }
 
 /** Related concepts listed by name before "and N more". */
 const RELATED_PREVIEW_COUNT = 8;
 
-function ComparisonResult({
-  answer,
-  showKGInfo,
-  shared,
-  onlyLabel,
-  onlyClassName,
-}: ComparisonResultProps) {
+function ComparisonResult({ answer, showKGInfo, shared, onlyLabel }: ComparisonResultProps) {
   const { response, latencyMs } = answer;
   const related = response.related_concepts ?? [];
   const hiddenRelated = related.length - RELATED_PREVIEW_COUNT;
@@ -383,22 +365,22 @@ function ComparisonResult({
 
       {/* KG Expansion Info */}
       {showKGInfo && response.expanded_concepts && response.expanded_concepts.length > 0 && (
-        <div className="p-3 bg-green-50 border border-green-200 rounded-lg">
-          <h4 className="text-sm font-semibold text-green-900 mb-2">
+        <div className="p-3 bg-gray-50 border border-gray-200 rounded-lg">
+          <h4 className="text-sm font-semibold text-gray-900 mb-2">
             Concepts used ({response.expanded_concepts.length}):
           </h4>
-          <div className="flex flex-wrap gap-1.5">
+          <ul aria-label="Concepts used" className="flex flex-wrap gap-1.5">
             {response.expanded_concepts.map((concept, idx) => (
-              <span
+              <li
                 key={idx}
-                className="inline-block px-2 py-1 bg-green-100 text-green-800 text-xs rounded-full"
+                className="inline-block px-2 py-1 bg-white border border-gray-200 text-gray-800 text-xs rounded-full"
               >
                 {concept}
-              </span>
+              </li>
             ))}
-          </div>
+          </ul>
           {related.length > 0 && (
-            <p className="mt-2 text-xs text-green-800">
+            <p className="mt-2 text-xs text-gray-700">
               {`Related in the graph, not searched: ${related.slice(0, RELATED_PREVIEW_COUNT).join(', ')}`}
               {hiddenRelated > 0 && ` and ${hiddenRelated} more`}
             </p>
@@ -412,7 +394,7 @@ function ComparisonResult({
           sources={sources}
           shared={shared}
           onlyLabel={onlyLabel}
-          onlyClassName={onlyClassName}
+          onlyClassName={ONLY_CLASS_NAME}
         />
       )}
 

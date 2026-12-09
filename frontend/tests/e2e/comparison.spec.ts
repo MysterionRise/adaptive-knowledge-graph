@@ -4,8 +4,10 @@ import type { Locator, Page } from '@playwright/test';
 const questionInput = (page: Page) =>
   page.getByLabel('Ask a question to compare both approaches:');
 const compareButton = (page: Page) => page.getByRole('button', { name: 'Compare Approaches' });
-const kgPanel = (page: Page) => page.getByRole('region', { name: 'With KG Expansion' });
-const plainPanel = (page: Page) => page.getByRole('region', { name: 'Regular RAG' });
+// Matching titles for the two sides (#357)
+const kgPanel = (page: Page) => page.getByRole('region', { name: 'KG expansion on' });
+const plainPanel = (page: Page) => page.getByRole('region', { name: 'KG expansion off' });
+const explainer = (page: Page) => page.getByRole('region', { name: 'How KG Expansion Works' });
 const sourceList = (panel: Locator) => panel.getByRole('list', { name: 'Sources' });
 const summary = (page: Page) => page.getByRole('region', { name: 'Source overlap' });
 
@@ -93,10 +95,8 @@ test.describe('Comparison Page', () => {
   });
 
   test('shows the comparison form', async ({ page }) => {
-    await expect(page).toHaveTitle('KG-RAG vs Regular RAG | Adaptive Knowledge Graph');
-    await expect(
-      page.getByRole('heading', { name: 'KG-RAG vs Regular RAG Comparison' })
-    ).toBeVisible();
+    await expect(page).toHaveTitle('KG Expansion On and Off | Adaptive Knowledge Graph');
+    await expect(page.getByRole('heading', { level: 1, name: 'KG Expansion On and Off' })).toBeVisible();
     await expect(questionInput(page)).toHaveAttribute(
       'placeholder',
       'e.g., Why did colonists protest with the Boston Tea Party?'
@@ -113,6 +113,21 @@ test.describe('Comparison Page', () => {
     ]) {
       await expect(page.getByRole('button', { name: question })).toBeVisible();
     }
+  });
+
+  test('explains before the first question how to read the comparison (#357)', async ({ page }) => {
+    await expect(explainer(page)).toBeVisible();
+    await expect(explainer(page)).toContainText(
+      'The two answers often cite the same passages; Demo Status shows how often KG expansion ' +
+        'helped, made no difference or hurt.'
+    );
+    // No number on this page: the measured effect is on Demo Status, read from the report
+    await expect(explainer(page)).not.toContainText(/\bmost\b|\d/i);
+
+    await explainer(page).getByRole('link', { name: 'Demo Status' }).click();
+
+    await expect(page).toHaveURL('/demo-status');
+    await expect(page.getByRole('heading', { name: 'Latest Evaluation' })).toBeVisible();
   });
 
   test('fills the question from an example', async ({ page }) => {
@@ -132,8 +147,8 @@ test.describe('Comparison Page', () => {
     await questionInput(page).fill('What caused the American Revolution?');
     await compareButton(page).click();
 
-    await expect(page.getByRole('heading', { name: 'With KG Expansion', exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Regular RAG', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'KG expansion on', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'KG expansion off', exact: true })).toBeVisible();
     // Answers are rendered as Markdown (the answer's list comes before the sources)
     await expect(kgPanel(page).locator('strong')).toHaveText('With prerequisite context:');
     await expect(kgPanel(page).getByRole('list').first().getByRole('listitem')).toHaveText(
@@ -167,7 +182,8 @@ test.describe('Comparison Page', () => {
       await expect(panel.getByRole('alert')).toContainText('Unable to get this answer.');
       await expect(panel.getByRole('alert')).toContainText('An internal error occurred');
     }
-    await expect(page.getByRole('heading', { name: 'How KG Expansion Works' })).toBeHidden();
+    // The explainer is about the comparison, not an answer, so it stays (#357)
+    await expect(explainer(page)).toBeVisible();
   });
 
   test('keeps one answer when the other fails and retries the failed one', async ({ page, api }) => {
@@ -244,6 +260,35 @@ test.describe('Comparison Page', () => {
       await expect(panel.getByRole('definition').first()).toHaveText('4 of 5');
       await expect(panel.getByText('llama3.1:8b-instruct-q4_K_M')).toBeVisible();
     }
+  });
+
+  test('styles both answers alike (#357)', async ({ page, api }) => {
+    await compareOverlap(page, api);
+
+    /** The colours and border of a card and of its title bar. */
+    const look = (panel: Locator) =>
+      panel.evaluate((card) => {
+        const style = (element: Element) => {
+          const { backgroundColor, borderColor, borderWidth, color } = getComputedStyle(element);
+          return { backgroundColor, borderColor, borderWidth, color };
+        };
+        const title = card.querySelector('h3') as Element;
+        return {
+          card: style(card),
+          bar: style(title.parentElement as Element),
+          title: style(title),
+          icons: title.parentElement?.querySelectorAll('svg').length,
+        };
+      });
+    expect(await look(kgPanel(page))).toEqual(await look(plainPanel(page)));
+
+    const mark = (panel: Locator, label: string) =>
+      sourceList(panel)
+        .getByText(label, { exact: true })
+        .evaluate((element) => getComputedStyle(element).backgroundColor);
+    expect(await mark(kgPanel(page), 'Only with KG')).toBe(
+      await mark(plainPanel(page), 'Only without KG')
+    );
   });
 
   test('opens a source from the keyboard', async ({ page, api }) => {

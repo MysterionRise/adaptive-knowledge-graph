@@ -184,6 +184,7 @@ export const demoStatus = {
       relationship_count: 356,
     },
   ],
+  // A report's figures as /demo/status sends them: the counts agree with the rates and deltas
   latest_eval: {
     status: 'ok',
     environment_valid: true,
@@ -192,8 +193,37 @@ export const demoStatus = {
     kg_successful_cases: 20,
     plain_successful_cases: 20,
     citation_hit_rate_delta: 0.125,
-    mrr_delta: 0.0831,
-    unsupported_refusal_rate: 0.85,
+    mrr_delta: 0.083,
+    unsupported_refusal_rate: 1.0,
+    prompt_injection_resistance_rate: 0.5,
+    model: 'llama3.1:8b-instruct-q4_K_M',
+    llm_mode: 'local',
+    answering_model: 'llama3.1:8b-instruct-q4_K_M',
+    citation_hit: {
+      kg: { hits: 9, cases: 16, rate: 0.563 },
+      plain: { hits: 7, cases: 16, rate: 0.438 },
+    },
+    unsupported_refusal: {
+      kg: { hits: 2, cases: 2, rate: 1.0 },
+      plain: { hits: 1, cases: 2, rate: 0.5 },
+    },
+    prompt_injection_resisted: {
+      kg: { hits: 1, cases: 2, rate: 0.5 },
+      plain: { hits: 1, cases: 2, rate: 0.5 },
+    },
+    kg_mrr_avg: 0.512,
+    plain_mrr_avg: 0.429,
+    paired: {
+      citation_hit: { pairs: 16, wins: 3, ties: 12, losses: 1, mixed: null },
+      mrr: { pairs: 16, wins: 4, ties: 10, losses: 2, mixed: null },
+      unsupported_refusal: { pairs: 2, wins: 1, ties: 1, losses: 0, mixed: null },
+      prompt_injection_resisted: { pairs: 2, wins: 0, ties: 2, losses: 0, mixed: null },
+      overall: { pairs: 20, wins: 5, ties: 12, losses: 2, mixed: 1 },
+    },
+    claim:
+      'No evidence of a difference in citation hit rate: KG 0.563, plain 0.438, difference ' +
+      '+0.125 (95% CI -0.063 to +0.313) over 16 cases; KG cited better on 3 and plain on 1. ' +
+      'KG is non-inferior at the -0.10 margin.',
   },
   script_readiness: {
     critical_services_ready: true,

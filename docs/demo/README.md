@@ -78,7 +78,9 @@ pull the Ollama model first.
    The evaluation runs with the local model (the gate requires its digest). To
    answer with a hosted model during the demo, switch `.env` afterwards (see
    the [Model section of the 30-minute script](CLIENT_DEMO_30MIN.md#model))
-   and restart the API; `/demo-status` then names that model.
+   and restart the API; `/demo-status` then names that model, and its Latest
+   Evaluation card warns that the evaluated model is a different one. Say so
+   when you show the results.
 
 5. Between rehearsals, reset the synthetic learner state:
 
