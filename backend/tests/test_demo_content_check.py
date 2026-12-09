@@ -1207,6 +1207,36 @@ def test_the_tracked_failure_is_not_a_scripted_question():
     assert REVOLUTION_CAUSES not in QUESTIONS_FILE.read_text(encoding="utf-8")
 
 
+FOLLOW_UP = re.compile(r"\bfollow[- ]?ups?\b", re.IGNORECASE)
+
+
+def _chat_scripts() -> dict[str, str]:
+    """The demo documents that script a chat question, and the questions file."""
+    texts = {
+        path.name: path.read_text(encoding="utf-8")
+        for path in [*sorted(DEMO_DOCS.glob("*.md")), QUESTIONS_FILE]
+    }
+    return {
+        name: text
+        for name, text in texts.items()
+        if any(question in " ".join(text.split()) for question in (STAMP_ACT, TEA_PARTY))
+    }
+
+
+def test_the_chat_scripts_call_no_question_a_follow_up():
+    """
+    #356: the chat answers each question on its own; earlier messages are not sent.
+
+    The scripts called the Tea Party question "a follow-up", which invites a presenter to ask
+    one that leans on the earlier answer, and the tutor answers it without that answer. They
+    call it a second question from the same chapter.
+    """
+    scripts = _chat_scripts()
+
+    assert {"CLIENT_DEMO_30MIN.md", "DEMO_PLAYBOOK.md", QUESTIONS_FILE.name} <= set(scripts)
+    assert [name for name, text in scripts.items() if FOLLOW_UP.search(text)] == []
+
+
 def test_the_gate_runs_the_content_check():
     gate = GATE.read_text(encoding="utf-8")
 

@@ -220,6 +220,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fsspec` back from 2026.9.0 to 2026.7.0, and 1.23 lifts the cap. No other
   locked version changes. Minor updates of `neo4j-graphrag` now come through
   the weekly Dependabot group again.
+- The AI Tutor says under the question box, before the first question, that
+  each question is answered on its own: earlier messages are not sent, so a
+  question must name its topic
+  ([#356](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/356)).
+  The line is the question box's accessible description. The OpenAPI
+  descriptions of `/ask` and `/ask/stream` say that the API keeps no
+  conversation, and the demo scripts call their second chat question a second
+  question from the same chapter, not a follow-up. The chat still sends only
+  the question and its settings.
 
 ### Fixed
 

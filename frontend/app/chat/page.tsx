@@ -68,6 +68,7 @@ function ChatPageContent() {
   const inputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const newConversationTitleId = useId();
+  const standAloneHintId = useId();
 
   // Zustand store for cross-page state
   const currentSubject = useAppStore((state) => state.currentSubject);
@@ -390,7 +391,8 @@ function ChatPageContent() {
           {isThinking && <TypingIndicator />}
         </div>
 
-        {/* Input Area */}
+        {/* Input Area. Only the question is sent, so the hint says so before the first
+            question, and it describes the question box (#356) */}
         <div className="shrink-0 border-t border-gray-200 bg-white px-4 py-4">
           <form onSubmit={handleSubmit} className="flex gap-3">
             <label htmlFor="chat-question" className="sr-only">
@@ -403,6 +405,7 @@ function ChatPageContent() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Ask a question..."
+              aria-describedby={standAloneHintId}
               maxLength={500}
               className="min-w-0 flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
               disabled={isLoading}
@@ -416,6 +419,10 @@ function ChatPageContent() {
               <span>Send</span>
             </button>
           </form>
+          <p id={standAloneHintId} className="mt-2 text-xs text-gray-600">
+            Each question is answered on its own; earlier messages are not sent. Name the topic
+            in each question.
+          </p>
         </div>
       </main>
 

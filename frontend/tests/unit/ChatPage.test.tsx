@@ -142,6 +142,8 @@ const gdpAnswer = {
 };
 
 const INTERRUPTED = 'This answer was interrupted before it finished.';
+const STANDS_ALONE =
+  'Each question is answered on its own; earlier messages are not sent. Name the topic in each question.';
 
 /**
  * Counts the updates that add elements straight into a conversation log, which is a live
@@ -248,6 +250,37 @@ describe('ChatPage', () => {
       const log = screen.getByRole('log', { name: 'Conversation' });
       expect(log).toHaveAttribute('aria-live', 'polite');
       expect(log).toHaveAttribute('aria-busy', 'false');
+    });
+  });
+
+  // #356: the page looks like a conversation, but only the question is sent
+  describe('Each question stands alone', () => {
+    it('says so under the question box before the first question, as its description', () => {
+      render(<ChatPage />);
+
+      expect(screen.getByText('Welcome to the AI Tutor!')).toBeInTheDocument();
+      expect(screen.getByText(STANDS_ALONE)).toBeVisible();
+      expect(questionInput()).toHaveAccessibleDescription(STANDS_ALONE);
+      // The placeholder stays neutral: it suggests no follow-up
+      expect(questionInput()).toHaveAttribute('placeholder', 'Ask a question...');
+    });
+
+    it('sends a second question without the earlier messages, and keeps saying so', async () => {
+      mockStreamResponse({ answer: 'A 1765 tax on printed paper in the colonies.' });
+      render(<ChatPage />);
+
+      await ask('What was the Stamp Act?');
+      await screen.findByText('A 1765 tax on printed paper in the colonies.');
+      await ask('Why did colonists protest?');
+
+      await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
+      // What the hint says: the request is the question and its settings, nothing earlier
+      expect(mockStream.mock.calls[1][0]).toEqual({
+        question: 'Why did colonists protest?',
+        use_kg_expansion: true,
+        top_k: 5,
+      });
+      expect(questionInput()).toHaveAccessibleDescription(STANDS_ALONE);
     });
   });
 

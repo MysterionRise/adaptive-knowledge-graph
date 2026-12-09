@@ -536,6 +536,43 @@ class TestAskEmptyAnswer:
         assert response.status_code == 503
 
 
+STANDS_ALONE = (
+    "Each request is answered on its own: the API keeps no conversation, and the request "
+    "carries no earlier questions or answers, so a question must name its topic."
+)
+
+
+@pytest.mark.unit
+class TestAskKeepsNoConversation:
+    """#356: the chat looks like a conversation, but each question is answered on its own."""
+
+    @pytest.mark.parametrize("path", ["/api/v1/ask", "/api/v1/ask/stream"])
+    def test_docs_say_each_question_is_answered_on_its_own(self, path):
+        description = app.openapi()["paths"][path]["post"]["description"]
+
+        # The docstring wraps the sentence over lines
+        assert STANDS_ALONE in " ".join(description.split())
+
+    def test_the_request_has_no_field_for_earlier_messages(self):
+        """
+        What the docs say: a request is the question and its settings.
+
+        A field for earlier questions or answers would make the sentence above, and the hint
+        under the chat's question box, untrue: adding one must change both.
+        """
+        schema = app.openapi()["components"]["schemas"]["QuestionRequest"]
+
+        assert set(schema["properties"]) == {
+            "question",
+            "subject",
+            "use_kg_expansion",
+            "use_window_retrieval",
+            "window_size",
+            "top_k",
+            "include_trace",
+        }
+
+
 @pytest.mark.unit
 class TestAskReranking:
     """Reranker path in /ask (settings.reranker_enabled)."""
