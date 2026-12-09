@@ -10,6 +10,7 @@ Tests cover:
 - The topic in the prompt and the topic floor on the retrieved chunks (#347)
 - The option shuffle and where the correct answer lands (#348)
 - The prompt rule against references to an unseen text or to option letters (#349)
+- Every delivered question has the options of QUIZ_OPTION_IDS (#399)
 """
 
 import json
@@ -985,3 +986,100 @@ class TestShuffle:
         assert total == 1000
         for position in "abcd":
             assert 0.20 <= keys[position] / total <= 0.30, (position, keys)
+
+
+# ---------------------------------------------------------------------------
+# #399: every delivered question has the options a, b, c and d
+# ---------------------------------------------------------------------------
+
+
+def _options(*ids: str) -> list[dict[str, str]]:
+    return [{"id": option_id, "text": f"Answer {option_id}"} for option_id in ids]
+
+
+@pytest.mark.unit
+class TestOptionIds:
+    """The learner model's guess (one over the option count) holds for delivered questions.
+
+    Before #399 a reply with three or five options, or other ids, was delivered as it came,
+    so a blind guess could be right one time in three or five.
+    """
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "options",
+        [
+            pytest.param(_options("a", "b", "c"), id="three-options"),
+            pytest.param(_options("a", "b", "c", "d", "e"), id="five-options"),
+            pytest.param(_options("a", "b", "c", "e"), id="ids-a-b-c-e"),
+            pytest.param(_options("1", "2", "3", "4"), id="numbered-ids"),
+            # "A" is read as "a", so this reply offers "a" twice and no "d"
+            pytest.param(_options("a", "A", "b", "c"), id="same-id-in-two-cases"),
+        ],
+    )
+    async def test_other_options_are_an_invalid_reply(self, options):
+        gen, mock_llm, _ = _floor_generator([AMERICAN_REVOLUTION])
+        mock_llm.generate.return_value = _reply(
+            _question(), _question(options=options, correct_option_id=options[0]["id"])
+        )
+
+        with pytest.raises(QuizGenerationError, match=r"#2: .*option ids"):
+            await gen.generate_from_topic("The American Revolution", num_questions=2)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("ids", "key"),
+        [
+            pytest.param(("A", "B", "C", "D"), "C", id="upper-case-ids"),
+            pytest.param((" a", "b ", "C", "d"), " c ", id="spaces-and-mixed-case"),
+        ],
+    )
+    async def test_ids_are_read_in_lower_case_without_spaces(self, ids, key):
+        """A reply with "A" to "D" still has the options a to d, and is delivered with them.
+
+        Rejecting it would fail the whole quiz (502) over a small model's capitals. Before
+        #399 such ids were delivered as they came, and a key with spaces matched no option.
+        """
+        gen, mock_llm, _ = _floor_generator([AMERICAN_REVOLUTION], rng=random.Random(5))
+        mock_llm.generate.return_value = _reply(
+            _question(options=_options(*ids), correct_option_id=key)
+        )
+
+        quiz = await gen.generate_from_topic("The American Revolution", num_questions=1)
+
+        (question,) = quiz.questions
+        assert [option.id for option in question.options] == ["a", "b", "c", "d"]
+        texts = {option.id: option.text for option in question.options}
+        assert texts[question.correct_option_id] == "Answer C"
+
+    @pytest.mark.asyncio
+    async def test_the_options_may_come_in_any_order(self):
+        """Only the set of ids is checked; the key still moves with the correct text."""
+        gen, mock_llm, _ = _floor_generator([AMERICAN_REVOLUTION], rng=random.Random(5))
+        options = _options("d", "c", "b", "a")
+        mock_llm.generate.return_value = _reply(_question(options=options, correct_option_id="c"))
+
+        quiz = await gen.generate_from_topic("The American Revolution", num_questions=1)
+
+        (question,) = quiz.questions
+        texts = {option.id: option.text for option in question.options}
+        assert sorted(texts) == ["a", "b", "c", "d"]
+        assert texts[question.correct_option_id] == "Answer c"
+
+    @pytest.mark.parametrize("target", [None, "easy", "medium", "hard"])
+    def test_the_prompt_asks_for_the_option_ids(self, target):
+        """The rule and the JSON example come from QUIZ_OPTION_IDS."""
+        gen, _, _ = _make_generator()
+
+        prompt = gen._build_system_prompt(target)
+
+        assert 'Give every question exactly 4 options, with the ids "a", "b", "c" and "d".' in (
+            prompt.splitlines()
+        )
+        example = [line.strip() for line in prompt.splitlines() if line.strip().startswith('{"id"')]
+        assert example == [
+            '{"id": "a", "text": "An answer"},',
+            '{"id": "b", "text": "An answer"},',
+            '{"id": "c", "text": "An answer"},',
+            '{"id": "d", "text": "An answer"}',
+        ]

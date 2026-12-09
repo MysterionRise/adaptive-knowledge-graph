@@ -680,6 +680,25 @@ def test_seed_student_profile_writes_sqlite_only(tmp_path, monkeypatch):
     assert db.exists()
 
 
+def test_seeded_strong_areas_are_mastered_under_the_band_rule():
+    """The seeded learner's concepts at 0.7 or more carry the evidence mastered-v1 asks for.
+
+    The server bands a concept "mastered" only after 5 answers with 80% of them right
+    (#350), so a strong area seeded with 7 of 9 would show as in progress.
+    """
+    from backend.app.student.models import ConceptMastery
+    from scripts import seed_student_profile
+
+    (profile,) = seed_student_profile.create_demo_profile("default").values()
+    rows = profile["mastery_map"]
+
+    bands = {name: ConceptMastery(**row).mastery_band for name, row in rows.items()}
+    mastered = {name for name, band in bands.items() if band == "mastered"}
+    strong = {name for name, row in rows.items() if row["mastery_level"] >= 0.7}
+    assert mastered == strong
+    assert len(strong) == 5
+
+
 # ---------------------------------------------------------------------------
 # scripts/lib.sh and the Makefile read host ports from the repository .env
 # ---------------------------------------------------------------------------

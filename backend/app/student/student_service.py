@@ -24,7 +24,10 @@ from backend.app.core.settings import settings
 from backend.app.core.subjects import get_subject
 from backend.app.kg.neo4j_adapter import get_neo4j_adapter
 from backend.app.student.models import (
+    BKT_PARAMETERS,
+    BKTParameters,
     ConceptMastery,
+    ConceptProgress,
     MasteryUpdateResponse,
     StudentProfile,
     StudentProfileResponse,
@@ -97,11 +100,11 @@ class StudentService:
             offset; defaults to the current UTC time. Policies never see it.
     """
 
-    # Mastery update parameters
-    CORRECT_DELTA = 0.15  # Increase on correct answer
-    INCORRECT_DELTA = 0.10  # Decrease on incorrect answer (absolute value)
+    # Mastery update parameters; the BKT parameters are BKT_PARAMETERS (models.py)
+    CORRECT_DELTA = 0.15  # Linear mode: increase on correct answer
+    INCORRECT_DELTA = 0.10  # Linear mode: decrease on incorrect answer (absolute value)
     MIN_MASTERY = 0.1  # Floor for mastery level
-    MAX_MASTERY = 1.0  # Cap for mastery level
+    MAX_MASTERY = 1.0  # Cap for mastery level (BKT mode stays at or below 0.99)
 
     BUSY_TIMEOUT_SECONDS = 10.0  # How long a writer waits for another writer's lock
 
@@ -220,9 +223,22 @@ class StudentService:
 
     @staticmethod
     def _to_response(profile: StudentProfile) -> StudentProfileResponse:
-        # Extract mastery levels as simple dict
+        # Levels are rounded to 3 places, as in the reply to an answer (update_mastery), so a
+        # page shows the same percentage after an answer and after a reload (0.6146 is 61%,
+        # 0.615 is 62%). The band is decided on the stored, unrounded level.
         mastery_levels = {
-            concept: mastery.mastery_level for concept, mastery in profile.mastery_map.items()
+            concept: round(mastery.mastery_level, 3)
+            for concept, mastery in profile.mastery_map.items()
+        }
+
+        concepts = {
+            concept: ConceptProgress(
+                mastery_level=round(mastery.mastery_level, 3),
+                attempts=mastery.attempts,
+                correct_attempts=mastery.correct_attempts,
+                mastery_band=mastery.mastery_band,
+            )
+            for concept, mastery in profile.mastery_map.items()
         }
 
         return StudentProfileResponse(
@@ -230,6 +246,7 @@ class StudentService:
             overall_ability=profile.overall_ability,
             mastery_levels=mastery_levels,
             updated_at=profile.updated_at,
+            concepts=concepts,
         )
 
     # ------------------------------------------------------------------
@@ -246,19 +263,25 @@ class StudentService:
         return mastery_level + delta
 
     @staticmethod
-    def _update_mastery_bkt(mastery: ConceptMastery, correct: bool) -> float:
-        """Bayesian Knowledge Tracing update.
+    def _update_mastery_bkt(
+        p_known: float, correct: bool, params: BKTParameters = BKT_PARAMETERS
+    ) -> float:
+        """Bayesian Knowledge Tracing update of P(known) after one answer.
 
         Standard BKT with 4 parameters:
-        - P(L) = probability student knows the concept
-        - P(T) = probability of learning per attempt
+        - P(L) = probability student knows the concept (``p_known``)
+        - P(T) = probability of learning per attempt (``params.transit``)
         - P(S) = probability of slipping (wrong despite knowing)
         - P(G) = probability of guessing (right despite not knowing)
+
+        The result is kept within [0.01, 0.99]. With ``BKT_PARAMETERS``, repeated wrong
+        answers settle at 3/130 (about 0.023), and from the initial 0.3 one correct answer
+        gives 547/890 (about 0.615) and five in a row reach 0.99.
         """
-        p_l = mastery.bkt_p_known if mastery.bkt_p_known is not None else mastery.mastery_level
-        p_t = mastery.bkt_p_transit
-        p_s = mastery.bkt_p_slip
-        p_g = mastery.bkt_p_guess
+        p_l = p_known
+        p_t = params.transit
+        p_s = params.slip
+        p_g = params.guess
 
         if correct:
             denom = p_l * (1 - p_s) + (1 - p_l) * p_g
@@ -289,8 +312,11 @@ class StudentService:
             if mastery.bkt_p_known is None:
                 mastery.bkt_p_known = mastery.mastery_level
 
-            mastery.bkt_p_known = self._update_mastery_bkt(mastery, correct)
-            # Map bkt_p_known to mastery_level, clamped to [0.1, 1.0]
+            # The module constant, looked up on each call: no per-learner parameters
+            mastery.bkt_p_known = self._update_mastery_bkt(
+                mastery.bkt_p_known, correct, BKT_PARAMETERS
+            )
+            # The mastery level is bkt_p_known with a floor of 0.1, so it lies in [0.1, 0.99]
             new_level = max(self.MIN_MASTERY, min(self.MAX_MASTERY, mastery.bkt_p_known))
         else:
             new_level = max(
@@ -361,6 +387,8 @@ class StudentService:
             target_difficulty=target_difficulty,
             total_attempts=mastery.attempts,
             bkt_p_known=round(mastery.bkt_p_known, 4) if mastery.bkt_p_known is not None else None,
+            correct_attempts=mastery.correct_attempts,
+            mastery_band=mastery.mastery_band,
         )
 
     def get_target_difficulty(
