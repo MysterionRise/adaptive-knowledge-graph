@@ -271,6 +271,25 @@ class TestCache:
             "example/another-model",
         ]
 
+    def test_a_new_key_is_checked_again(self, hosted_llm):
+        _check()
+        settings.openrouter_api_key = HOSTED_LLM_KEY + "-rotated"
+        _check()
+
+        assert [r["headers"]["Authorization"] for r in hosted_llm.requests] == [
+            f"Bearer {HOSTED_LLM_KEY}",
+            f"Bearer {HOSTED_LLM_KEY}-rotated",
+        ]
+
+    def test_the_cached_configuration_never_shows_the_key(self, hosted_llm):
+        """The cache compares the key; it neither hashes nor prints it (code scanning)."""
+        configuration = llm_probe._configuration()
+
+        assert HOSTED_LLM_KEY not in repr(configuration)
+        assert configuration == llm_probe._configuration()
+        settings.openrouter_api_key = HOSTED_LLM_KEY + "-rotated"
+        assert configuration != llm_probe._configuration()
+
     def test_concurrent_checks_share_one_request(self, hosted_llm):
         hosted_llm.delay = 0.05
 

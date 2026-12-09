@@ -39,7 +39,7 @@ Messages and fixes name settings, never their values; the provider's reply is on
 """
 
 import asyncio
-import hashlib
+import hmac
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -150,12 +150,33 @@ def _unusable_configuration() -> RemoteLLMStatus | None:
     return None
 
 
+class _KeyedBy:
+    """The API key a cached result belongs to, compared in constant time and never printed.
+
+    The cache only needs to notice a changed key, so the key is compared, not hashed: a
+    fast hash of a secret is what code scanning flags, and a digest would be no safer in
+    memory than the key that settings already hold.
+    """
+
+    __slots__ = ("_key",)
+    __hash__ = None  # type: ignore[assignment]  # compared only, never used as a dict key
+
+    def __init__(self, key: str) -> None:
+        self._key = key.encode("utf-8")
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _KeyedBy) and hmac.compare_digest(self._key, other._key)
+
+    def __repr__(self) -> str:
+        return "_KeyedBy(<redacted>)"
+
+
 def _configuration() -> tuple[object, ...]:
     """What a cached result belongs to: a result never outlives a change of these settings."""
     return (
         settings.openrouter_base_url,
         settings.openrouter_model,
-        hashlib.sha256(settings.openrouter_api_key.encode("utf-8")).hexdigest(),
+        _KeyedBy(settings.openrouter_api_key),
         settings.openrouter_send_temperature,
         settings.openrouter_verify_ssl,
     )
