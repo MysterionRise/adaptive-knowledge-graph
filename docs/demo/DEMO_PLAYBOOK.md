@@ -106,10 +106,11 @@ Ask:
 What was the Stamp Act and how did it lead to colonial resistance?
 ```
 
-(A follow-up from the same chapter, "Why did colonists protest with the Boston
-Tea Party?", also gets a cited answer. Do not ask a broad question about the
-causes of the American Revolution: retrieval misses the 1763-1774 passages
-today and the answer is hedged
+(A second question from the same chapter, "Why did colonists protest with the
+Boston Tea Party?", also gets a cited answer. The chat answers each question on
+its own, without the earlier messages, so every question names its topic. Do not
+ask a broad question about the causes of the American Revolution: retrieval
+misses the 1763-1774 passages today and the answer is hedged
 ([#340](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/340)).)
 
 Show:

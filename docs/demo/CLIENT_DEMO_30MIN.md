@@ -101,12 +101,16 @@ Ask:
 What was the Stamp Act and how did it lead to colonial resistance?
 ```
 
-Then, if time allows, a follow-up from the same chapter (a good moment to
+Then, if time allows, a second question from the same chapter (a good moment to
 show the sources):
 
 ```text
 Why did colonists protest with the Boston Tea Party?
 ```
+
+The chat answers each question on its own and says so under the question box:
+earlier messages are not sent. If the audience asks for more on an answer, type
+a complete question that names the topic.
 
 Show:
 

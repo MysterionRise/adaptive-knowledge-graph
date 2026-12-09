@@ -233,6 +233,9 @@ async def ask_question(body: QuestionRequest, request: Request):
     """
     Answer a question using KG-aware RAG.
 
+    Each request is answered on its own: the API keeps no conversation, and the request
+    carries no earlier questions or answers, so a question must name its topic.
+
     This is the main demo endpoint that showcases:
     1. Knowledge graph query expansion (if enabled)
     2. Semantic retrieval from OpenSearch
@@ -598,6 +601,9 @@ async def retrieve_sources(body: QuestionRequest, request: Request):
 async def ask_question_stream(body: QuestionRequest, request: Request):
     """
     Answer a question using KG-aware RAG with SSE streaming.
+
+    Each request is answered on its own: the API keeps no conversation, and the request
+    carries no earlier questions or answers, so a question must name its topic.
 
     Streams tokens as they arrive from the LLM. Sends metadata
     (sources, expanded_concepts) as the first SSE event, then

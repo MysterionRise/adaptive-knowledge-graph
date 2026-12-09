@@ -21,6 +21,9 @@ const longAnswer = {
 
 const questionInput = (page: Page) => page.getByRole('textbox', { name: 'Your question' });
 const kgToggle = (page: Page) => page.getByRole('checkbox', { name: 'KG Expansion' });
+/** Shown under the question box: the request carries the question alone (#356). */
+const standsAlone =
+  'Each question is answered on its own; earlier messages are not sent. Name the topic in each question.';
 
 test.describe('Chat Page', () => {
   test.beforeEach(async ({ page }) => {
@@ -32,6 +35,9 @@ test.describe('Chat Page', () => {
     await expect(page.getByRole('heading', { name: 'AI Tutor Chat' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Welcome to the AI Tutor!' })).toBeVisible();
     await expect(questionInput(page)).toHaveAttribute('placeholder', 'Ask a question...');
+    // Before the first question: each question is answered on its own (#356)
+    await expect(page.getByText(standsAlone)).toBeVisible();
+    await expect(questionInput(page)).toHaveAccessibleDescription(standsAlone);
     await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
     await expect(page.getByRole('log', { name: 'Conversation' })).toHaveAttribute(
       'aria-live',
@@ -217,14 +223,19 @@ test.describe('Chat Page', () => {
         .poll(() => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
         .toBeLessThanOrEqual(1);
       await expect(questionInput(page)).toBeInViewport();
+      await expect(page.getByText(standsAlone)).toBeInViewport();
 
-      // A follow-up typed straight after the answer is sent (the 30-minute demo's second step)
+      // A second question typed straight after the answer is sent, alone, as the hint says
+      // (the 30-minute demo's second step, a second question from the same chapter: #356)
       await questionInput(page).fill('What was the Stamp Act?');
       await page.getByRole('button', { name: 'Send' }).click();
       await expect.poll(() => api.calls('POST /ask/stream').length).toBe(2);
-      expect(api.calls('POST /ask/stream')[1].postDataJSON().question).toBe(
-        'What was the Stamp Act?'
-      );
+      expect(api.calls('POST /ask/stream')[1].postDataJSON()).toEqual({
+        question: 'What was the Stamp Act?',
+        use_kg_expansion: true,
+        top_k: 5,
+        subject: 'us_history',
+      });
     });
   }
 });
@@ -614,6 +625,7 @@ for (const viewport of [
         await expect(page.getByRole('checkbox', { name: 'KG Expansion' }), step).toBeAttached();
         await expect(questionInput(page), step).toBeInViewport({ ratio: 1 });
         await expect(page.getByRole('button', { name: 'Send' }), step).toBeInViewport({ ratio: 1 });
+        await expect(page.getByText(standsAlone), step).toBeInViewport({ ratio: 1 });
         if (viewport.width < 768) {
           await expect(menuButton, step).toBeInViewport({ ratio: 1 });
         } else {
