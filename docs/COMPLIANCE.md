@@ -123,7 +123,8 @@ not leave the deployment boundary.
 
 | Data | Where | Notes |
 | --- | --- | --- |
-| Learner profiles | SQLite file `data/processed/student_profiles.sqlite3` (set with `STUDENT_PROFILES_DB`) | Per-concept mastery level, BKT probability, attempt and correct counts, last-assessed timestamps, keyed by `student_id` (default `default`). No names, email addresses or other identifiers are collected. |
+| Learner profiles | SQLite file `data/processed/student_profiles.sqlite3` (set with `STUDENT_PROFILES_DB`) | Per-concept mastery level, BKT probability, attempt and correct counts, last-assessed timestamps, keyed by `student_id` (default `default`; the interface sends a random ID per browser). No names, email addresses or other identifiers are collected. |
+| Learner ID in the browser | The browser's localStorage, key `akg-learner-id` | A random ID (`l-` and 32 hex characters) that the interface sends as `student_id`, so each browser has its own profile. Clearing the site's data starts a new learner; the old profile stays in SQLite. |
 | Textbook chunks and embeddings | OpenSearch Docker volume | OpenStax text only |
 | Knowledge graph | Neo4j Docker volume | Concepts, modules and their relationships (plus chunk nodes if window retrieval is set up) |
 | Evaluation reports | `docs/evals/latest.json` and `latest.md` | Per-case metrics and a summary for the golden-set questions |
@@ -132,7 +133,12 @@ not leave the deployment boundary.
 The system has no user accounts. Learner profiles are selected by the
 `student_id` parameter, so anyone who can call the API can read or change any
 profile ([#73](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/73)).
-Use synthetic profiles, as the demo does, unless you add real access control.
+The interface's per-browser ID
+([#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350))
+keeps visitors' progress apart, but it is not a credential: anyone who knows
+it can use it, and it is sent in request URLs, so it can appear in access
+logs. Use synthetic profiles, as the demo does, unless you add real access
+control.
 
 ### Logs
 
@@ -140,6 +146,9 @@ Use synthetic profiles, as the demo does, unless you add real access control.
   request ID.
 - `/api/v1/ask` logs the text of each question at `INFO` level, so questions
   appear on standard output.
+- The learner endpoints take `student_id` in the query string, so the
+  server's access log (uvicorn's, on standard output) shows each learner ID,
+  and a profile reset logs it at `INFO` level.
 - `logs/error.log` keeps errors, rotates at 10 MB and keeps one week of files.
   With `DEBUG=true`, `logs/debug.log` records everything at `DEBUG` level and
   keeps three days.
@@ -166,7 +175,8 @@ deployment with real learners, at minimum:
    real per-learner access control first; see [SECURITY.md](../SECURITY.md).
 3. Do not put names or other personal data into `student_id` values.
 4. Define retention for learner profiles and logs, and review logs for
-   personal data.
+   personal data. Each new browser, or a browser whose site data was cleared,
+   adds a learner profile.
 
 ## Security
 

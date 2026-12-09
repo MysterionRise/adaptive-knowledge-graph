@@ -1,10 +1,24 @@
 'use client';
 
 import { Zap, TrendingUp, Target } from 'lucide-react';
-import { MASTERY_BAND_STYLES, masteryBand } from '@/lib/mastery';
+import {
+  MASTERY_BAND_LABELS,
+  MASTERY_BAND_STYLES,
+  evidenceLabel,
+  masteryBand,
+  type MasteryBand,
+} from '@/lib/mastery';
 
 interface MasteryIndicatorProps {
   mastery: number; // 0.0 - 1.0
+  /**
+   * Answers the mastery rests on. When given, the full indicator shows them with the band
+   * ("In Progress · 2 answers, 2 correct"); without them, the level alone is never "mastered".
+   */
+  attempts?: number;
+  correctAttempts?: number;
+  /** The band the API decided for the concept. */
+  band?: MasteryBand;
   targetDifficulty: 'easy' | 'medium' | 'hard';
   topic?: string;
   showAdaptingMessage?: boolean;
@@ -17,6 +31,9 @@ interface MasteryIndicatorProps {
  */
 export default function MasteryIndicator({
   mastery,
+  attempts,
+  correctAttempts = 0,
+  band,
   targetDifficulty,
   topic,
   showAdaptingMessage = true,
@@ -25,7 +42,8 @@ export default function MasteryIndicator({
   const percentage = Math.round(mastery * 100);
 
   // Same bands and colours as the other mastery displays (the difficulty badge has its own)
-  const bandStyles = MASTERY_BAND_STYLES[masteryBand(mastery)];
+  const masteryBandName = masteryBand({ masteryLevel: mastery, attempts, correctAttempts, band });
+  const bandStyles = MASTERY_BAND_STYLES[masteryBandName];
 
   const getDifficultyBadge = () => {
     const badges = {
@@ -141,6 +159,16 @@ export default function MasteryIndicator({
               />
             </div>
           </div>
+
+          {attempts !== undefined && (
+            <p className="text-xs text-gray-600 mb-2">
+              <span className={`font-medium ${bandStyles.text}`}>
+                {MASTERY_BAND_LABELS[masteryBandName]}
+              </span>
+              {' · '}
+              {evidenceLabel({ attempts, correctAttempts })}
+            </p>
+          )}
 
           <div className="flex items-center gap-2">
             <span className="text-sm text-gray-600">Target:</span>

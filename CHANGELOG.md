@@ -404,11 +404,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `/student/profile` adds `concepts`, with each concept's level, answer
     counts and band (`mastery_levels` stays). The profile rounds levels to 3
     places, as the reply to an answer does, so a page no longer shows 62%
-    right after an answer and 61% after a reload. The interface still bands the
-    level alone (0.7 and above shows "Mastered") until it reads this band from
-    the API. The seeded demo learner's strong areas now have the answers the
-    band asks for. The `/student/mastery` description states the parameters
-    and the real range, [0.1, 0.99] in BKT mode (it said [0.1, 1.0]).
+    right after an answer and 61% after a reload. The interface shows this
+    band (next entry). The seeded demo learner's strong areas now have the
+    answers the band asks for. The `/student/mastery` description states the
+    parameters and the real range, [0.1, 0.99] in BKT mode (it said
+    [0.1, 1.0]).
+- Every visitor shared one learner, and the interface called a concept
+  "Mastered" from its level alone
+  ([#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)):
+  - **A learner per browser.** The interface sent no `student_id`, so the API
+    used its `default` learner for everyone, and a first visit showed the
+    progress of earlier visitors. Each browser now draws a random learner id
+    (`l-` and 32 hex characters, kept in localStorage as `akg-learner-id`)
+    and sends it with the profile, answer, reset, adaptive quiz and
+    recommendation requests. A new browser or a private window starts with no
+    progress, and **Reset Profile** resets only that browser's learner. The
+    id is not an account: anyone who knows it can read or change that
+    learner (with the API key, when one is set), and it travels in request
+    URLs
+    ([#73](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/73)).
+    The API's own default stays `default`, so the curl walk-throughs and the
+    demo scripts work as before, but they no longer reach the interface's
+    learner: the seeded demo learner is `default`.
+  - **Mastered with evidence.** Home, the learning path and the assessment
+    (with the prerequisite bars of the quiz results) show the API's band, so
+    two correct answers no longer show "Mastered", and a level without
+    answers (from an older API) is at most "In Progress". Home, the mastery
+    card and the quiz feedback and results say how many answers the level
+    rests on ("3 answers, 2 correct"). A level the page has no record of,
+    sent with an adaptive quiz when the profile could not be loaded, is shown
+    without a count rather than as "No answers yet".
+  - **No local estimate.** After an answer the interface added 0.15 to the
+    level (or took 0.10 off) until the API replied, a number the API never
+    computed. It now shows the API's level, counts and band, and keeps the
+    previous record when the update fails. When the replies to two answers
+    on one concept arrive out of order, the later answer's record stays. A
+    profile requested before an answer no longer replaces that answer's
+    record, and after **Reset Profile** the replies to earlier requests no
+    longer bring back records from before the reset.
 - A hosted model whose provider rejects the key or the model is reported as such
   ([#353](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/353)).
   With `LLM_MODE=remote`, `/health/ready` and Demo Status reported the model as

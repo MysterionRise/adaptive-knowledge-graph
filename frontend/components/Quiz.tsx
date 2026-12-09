@@ -20,7 +20,14 @@ import {
 } from 'lucide-react';
 import { apiClient } from '@/lib/api-client';
 import { describeError, isAbortError } from '@/lib/api-errors';
-import { INITIAL_MASTERY, targetDifficultyFor } from '@/lib/mastery';
+import { getLearnerId } from '@/lib/learner-id';
+import {
+    INITIAL_MASTERY,
+    evidenceLabel,
+    storedMasteryOf,
+    targetDifficultyFor,
+    type MasteryEvidence,
+} from '@/lib/mastery';
 import { useAppStore } from '@/lib/store';
 import type {
     AdaptiveQuiz,
@@ -241,10 +248,31 @@ function QuizSession({ subject, initialTopic }: { subject: string; initialTopic?
     const selectedTopic = topic === CUSTOM_TOPIC ? customTopic.trim() : topic;
     // The start form shows the mastery of the selected topic, a running quiz that of its topic.
     const masteryTopic = quiz || isLoading ? activeTopic : selectedTopic;
-    const storedMastery = masteryTopic ? masteryMap[masteryTopic]?.masteryLevel : undefined;
+    const storedMastery = masteryTopic ? storedMasteryOf(masteryMap, masteryTopic) : undefined;
     const currentMastery =
-        storedMastery ?? (isAdaptiveQuiz(quiz) ? quiz.student_mastery : INITIAL_MASTERY);
+        storedMastery?.masteryLevel ??
+        (isAdaptiveQuiz(quiz) ? quiz.student_mastery : INITIAL_MASTERY);
     const targetDifficulty = targetDifficultyFor(currentMastery);
+    // The answers the mastery rests on, as the backend counted them, and its band. Without a
+    // record, the initial level rests on no answers. Any other level comes from the adaptive
+    // quiz and rests on answers this page has no record of (the profile could not be loaded,
+    // say), so no count is shown with it.
+    const masteryEvidence: Omit<MasteryEvidence, 'masteryLevel'> = storedMastery
+        ? {
+              attempts: storedMastery.attempts,
+              correctAttempts: storedMastery.correctAttempts,
+              band: storedMastery.band,
+          }
+        : currentMastery === INITIAL_MASTERY
+          ? { attempts: 0, correctAttempts: 0 }
+          : {};
+    const evidenceNote =
+        masteryEvidence.attempts === undefined
+            ? ''
+            : ` (${evidenceLabel({
+                  attempts: masteryEvidence.attempts,
+                  correctAttempts: masteryEvidence.correctAttempts ?? 0,
+              })})`;
 
     // Load mastery from backend on mount
     useEffect(() => {
@@ -356,7 +384,7 @@ function QuizSession({ subject, initialTopic }: { subject: string; initialTopic?
                 {
                     topic: activeTopic,
                     question_results: questionResults,
-                    student_id: 'default',
+                    student_id: getLearnerId(),
                     subject,
                 },
                 { signal }
@@ -561,6 +589,7 @@ function QuizSession({ subject, initialTopic }: { subject: string; initialTopic?
                     <div className="mb-6">
                         <MasteryIndicator
                             mastery={currentMastery}
+                            {...masteryEvidence}
                             targetDifficulty={targetDifficulty}
                             topic={selectedTopic || undefined}
                             showAdaptingMessage={true}
@@ -639,6 +668,7 @@ function QuizSession({ subject, initialTopic }: { subject: string; initialTopic?
                 <div className="mb-4">
                     <MasteryIndicator
                         mastery={currentMastery}
+                        {...masteryEvidence}
                         targetDifficulty={targetDifficulty}
                         topic={activeTopic}
                         showAdaptingMessage={true}
@@ -657,6 +687,7 @@ function QuizSession({ subject, initialTopic }: { subject: string; initialTopic?
                     {isAdaptiveQuiz(quiz) && (
                         <MasteryIndicator
                             mastery={currentMastery}
+                            {...masteryEvidence}
                             targetDifficulty={targetDifficulty}
                             compact={true}
                         />
@@ -758,6 +789,7 @@ function QuizSession({ subject, initialTopic }: { subject: string; initialTopic?
                                             <span className={`font-medium ${isCorrect ? 'text-green-600' : 'text-red-600'}`}>
                                                 {Math.round(currentMastery * 100)}%
                                             </span>
+                                            {evidenceNote}
                                         </p>
                                     </div>
                                 )}
@@ -888,7 +920,10 @@ function QuizSession({ subject, initialTopic }: { subject: string; initialTopic?
                                     <span className="text-sm font-medium text-blue-800">Adaptive Learning</span>
                                 </div>
                                 <div className="text-sm text-gray-600">
-                                    <p>Current Mastery: <span className="font-semibold">{Math.round(currentMastery * 100)}%</span></p>
+                                    <p>
+                                        Current Mastery: <span className="font-semibold">{Math.round(currentMastery * 100)}%</span>
+                                        {evidenceNote}
+                                    </p>
                                     <p>Next Quiz Difficulty: <span className={`font-semibold ${
                                         targetDifficulty === 'easy' ? 'text-green-600' :
                                         targetDifficulty === 'medium' ? 'text-yellow-600' : 'text-red-600'

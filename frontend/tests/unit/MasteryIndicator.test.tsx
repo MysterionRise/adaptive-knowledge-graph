@@ -144,10 +144,14 @@ describe('MasteryIndicator', () => {
       expect(container.querySelector('circle.stroke-blue-500')).toBeInTheDocument();
     });
 
-    it('uses the mastered colour for high mastery (>= 0.7)', () => {
+    // Until #350 a level of 0.7 alone was "mastered". Mastered now needs the answers behind
+    // it (rule mastered-v1): at least 5, at least 80% of them correct.
+    it('uses the mastered colour for high mastery with enough answers', () => {
       const { container } = render(
         <MasteryIndicator
           mastery={0.85}
+          attempts={5}
+          correctAttempts={5}
           targetDifficulty="hard"
           compact={true}
         />
@@ -161,12 +165,111 @@ describe('MasteryIndicator', () => {
       const { container } = render(
         <MasteryIndicator
           mastery={0.7}
+          attempts={5}
+          correctAttempts={4}
           targetDifficulty="hard"
         />
       );
 
       expect(container.querySelector('circle.stroke-emerald-500')).toBeInTheDocument();
       expect(container.querySelector('.h-full.bg-emerald-500')).toBeInTheDocument();
+    });
+
+    it('does not colour two correct answers as mastered', () => {
+      // 0.3 -> 0.615 -> 0.855: a high level, but only two answers
+      const { container } = render(
+        <MasteryIndicator
+          mastery={0.855}
+          attempts={2}
+          correctAttempts={2}
+          targetDifficulty="hard"
+        />
+      );
+
+      expect(container.querySelector('circle.stroke-blue-500')).toBeInTheDocument();
+      expect(container.querySelector('.h-full.bg-blue-500')).toBeInTheDocument();
+      expect(container.querySelector('.stroke-emerald-500, .bg-emerald-500')).not.toBeInTheDocument();
+    });
+
+    it('does not colour a level without answers as mastered', () => {
+      const { container } = render(<MasteryIndicator mastery={0.9} targetDifficulty="hard" />);
+
+      expect(container.querySelector('circle.stroke-blue-500')).toBeInTheDocument();
+    });
+
+    it("uses the API's band", () => {
+      const { container } = render(
+        <MasteryIndicator
+          mastery={0.95}
+          attempts={10}
+          correctAttempts={10}
+          band="in_progress"
+          targetDifficulty="hard"
+          compact={true}
+        />
+      );
+
+      expect(container.querySelector('circle.stroke-blue-500')).toBeInTheDocument();
+    });
+  });
+
+  describe('Evidence', () => {
+    it('shows the band and the answers the mastery rests on', () => {
+      render(
+        <MasteryIndicator
+          mastery={0.62}
+          attempts={3}
+          correctAttempts={2}
+          band="in_progress"
+          targetDifficulty="medium"
+        />
+      );
+
+      expect(screen.getByText('3 answers, 2 correct', { exact: false })).toHaveTextContent(
+        'In Progress · 3 answers, 2 correct'
+      );
+    });
+
+    it('says when no answers are recorded yet', () => {
+      render(
+        <MasteryIndicator mastery={0.3} attempts={0} correctAttempts={0} targetDifficulty="easy" />
+      );
+
+      expect(screen.getByText('No answers yet', { exact: false })).toHaveTextContent(
+        'To Learn · No answers yet'
+      );
+    });
+
+    it('shows a mastered concept with its answers', () => {
+      render(
+        <MasteryIndicator
+          mastery={0.916}
+          attempts={5}
+          correctAttempts={4}
+          band="mastered"
+          targetDifficulty="hard"
+        />
+      );
+
+      expect(screen.getByText('5 answers, 4 correct', { exact: false })).toHaveTextContent(
+        'Mastered · 5 answers, 4 correct'
+      );
+    });
+
+    it('shows no answers without them, nor in the compact indicator', () => {
+      const { rerender } = render(<MasteryIndicator mastery={0.5} targetDifficulty="medium" />);
+      expect(screen.queryByText(/answers? yet|correct/)).not.toBeInTheDocument();
+
+      rerender(
+        <MasteryIndicator
+          mastery={0.5}
+          attempts={3}
+          correctAttempts={2}
+          targetDifficulty="medium"
+          compact={true}
+        />
+      );
+      expect(screen.queryByText(/correct/)).not.toBeInTheDocument();
     });
   });
 

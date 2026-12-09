@@ -8,7 +8,7 @@ import {
   useChatStore,
   type ChatMessage,
 } from '@/lib/store';
-import { json, mockApi } from './helpers/mockApi';
+import { json, mockApi, type MockApiReply } from './helpers/mockApi';
 
 // The store talks to the backend through the real API client, answered by the routed mock.
 jest.mock('@/lib/api-client', () => {
@@ -26,13 +26,21 @@ const MASTERY = 'POST /api/v1/student/mastery';
 const PROFILE = 'GET /api/v1/student/profile';
 const RESET = 'POST /api/v1/student/reset';
 
-const masteryReply = (concept: string, newMastery: number, totalAttempts = 1) =>
+const masteryReply = (
+  concept: string,
+  newMastery: number,
+  totalAttempts = 1,
+  correctAttempts = totalAttempts,
+  band = 'in_progress'
+) =>
   json({
     concept,
     previous_mastery: 0.3,
     new_mastery: newMastery,
     target_difficulty: 'medium',
     total_attempts: totalAttempts,
+    correct_attempts: correctAttempts,
+    mastery_band: band,
   });
 
 const mastery = (concept: string) => masteryLevelOf(useAppStore.getState().masteryMap, concept);
@@ -226,66 +234,297 @@ describe('useAppStore', () => {
   });
 
   describe('Mastery Tracking', () => {
+    // The store keeps the backend's records. Until #350 it first applied a linear step of its
+    // own (+0.15 / -0.10, clamped to [0.1, 1]), so the interface briefly showed levels the
+    // backend (BKT) never computed; those local-clamp tests are replaced by the ones below.
     it('initializes mastery for new concept', () => {
       expect(mastery('New Concept')).toBe(0.3); // Default initial mastery
     });
 
-    it('updates mastery on correct answer', async () => {
-      mockApi.on(MASTERY, masteryReply('Test Concept', 0.45));
+    it('shows no estimate of its own while the backend has not answered', async () => {
+      const replies: Array<() => void> = [];
+      mockApi.on(MASTERY, ({ body }) => {
+        const { concept } = body as { concept: string };
+        return new Promise<MockApiReply>((resolve) =>
+          replies.push(() => resolve(masteryReply(concept, 0.62, 3, 2)))
+        );
+      });
+      const tracked = {
+        conceptName: 'Test Concept',
+        masteryLevel: 0.5,
+        attempts: 2,
+        correctAttempts: 1,
+        lastAssessed: null,
+      };
+      useAppStore.setState({ masteryMap: { 'Test Concept': tracked } });
 
       useAppStore.getState().updateMastery('Test Concept', true);
+      useAppStore.getState().updateMastery('New Concept', false);
+      await new Promise((resolve) => setTimeout(resolve, 0));
 
-      // Local optimistic update
-      expect(mastery('Test Concept')).toBeCloseTo(0.45, 1); // 0.3 + 0.15 = 0.45
+      expect(replies).toHaveLength(2);
+      expect(useAppStore.getState().masteryMap).toEqual({ 'Test Concept': tracked });
+      replies.forEach((reply) => reply());
       await syncSettled();
     });
 
-    it('updates mastery on incorrect answer', async () => {
-      mockApi.on(MASTERY, masteryReply('Test Concept', 0.2));
+    it('takes the level, the answers and the band from the backend', async () => {
+      mockApi.on(MASTERY, masteryReply('Test Concept', 0.615, 1, 1, 'in_progress'));
 
-      useAppStore.getState().updateMastery('Test Concept', false);
-
-      expect(mastery('Test Concept')).toBeCloseTo(0.2, 1); // 0.3 - 0.1 = 0.2
+      useAppStore.getState().updateMastery('Test Concept', true);
       await syncSettled();
-    });
 
-    it('clamps mastery to minimum 0.1', async () => {
-      mockApi.on(MASTERY, masteryReply('Low Concept', 0.1));
-      useAppStore.setState({
-        masteryMap: {
-          'Low Concept': { conceptName: 'Low Concept', masteryLevel: 0.15, attempts: 0, lastAssessed: null },
-        },
+      expect(useAppStore.getState().masteryMap['Test Concept']).toEqual({
+        conceptName: 'Test Concept',
+        masteryLevel: 0.615,
+        attempts: 1,
+        correctAttempts: 1,
+        band: 'in_progress',
+        lastAssessed: expect.any(String),
       });
+    });
+
+    it('keeps the record when the backend update fails', async () => {
+      mockApi.on(MASTERY, json({ detail: 'An internal error occurred' }, 500));
+      const tracked = {
+        conceptName: 'Low Concept',
+        masteryLevel: 0.5,
+        attempts: 2,
+        correctAttempts: 1,
+        band: 'in_progress' as const,
+        lastAssessed: '2026-01-01T00:00:00Z',
+      };
+      useAppStore.setState({ masteryMap: { 'Low Concept': tracked } });
 
       useAppStore.getState().updateMastery('Low Concept', false);
-
-      expect(mastery('Low Concept')).toBe(0.1);
       await syncSettled();
+
+      expect(useAppStore.getState().masteryMap).toEqual({ 'Low Concept': tracked });
+      expect(useAppStore.getState().lastSyncError).toBe('An internal error occurred');
     });
 
-    it('clamps mastery to maximum 1.0', async () => {
-      mockApi.on(MASTERY, masteryReply('High Concept', 1.0));
+    it('counts correct answers itself when the backend does not send them', async () => {
+      // A backend from before #350: neither correct_attempts nor mastery_band
+      mockApi.on(
+        MASTERY,
+        json({
+          concept: 'Old API',
+          previous_mastery: 0.5,
+          new_mastery: 0.75,
+          target_difficulty: 'hard',
+          total_attempts: 3,
+        })
+      );
       useAppStore.setState({
         masteryMap: {
-          'High Concept': { conceptName: 'High Concept', masteryLevel: 0.95, attempts: 0, lastAssessed: null },
+          'Old API': {
+            conceptName: 'Old API',
+            masteryLevel: 0.5,
+            attempts: 2,
+            correctAttempts: 1,
+            lastAssessed: null,
+          },
         },
       });
 
-      useAppStore.getState().updateMastery('High Concept', true);
-
-      expect(mastery('High Concept')).toBe(1.0);
+      useAppStore.getState().updateMastery('Old API', true);
       await syncSettled();
+
+      const entry = useAppStore.getState().masteryMap['Old API'];
+      expect(entry).toMatchObject({ masteryLevel: 0.75, attempts: 3, correctAttempts: 2 });
+      expect(entry.band).toBeUndefined();
     });
 
-    it('increments attempts and sets the assessment time', async () => {
-      mockApi.on(MASTERY, masteryReply('Attempt Concept', 0.45));
+    it('ignores a band it does not know', async () => {
+      mockApi.on(MASTERY, masteryReply('Odd Band', 0.9, 6, 6, 'expert'));
 
-      useAppStore.getState().updateMastery('Attempt Concept', true);
-
-      const entry = useAppStore.getState().masteryMap['Attempt Concept'];
-      expect(entry.attempts).toBe(1);
-      expect(entry.lastAssessed).not.toBeNull();
+      useAppStore.getState().updateMastery('Odd Band', true);
       await syncSettled();
+
+      expect(useAppStore.getState().masteryMap['Odd Band'].band).toBeUndefined();
+    });
+
+    describe('replies that arrive out of order', () => {
+      /** Hold each answer's reply until the test sends it: (level, answers counted). */
+      const heldReplies = () => {
+        const replies: Array<(level: number, attempts: number) => void> = [];
+        mockApi.on(MASTERY, ({ body }) => {
+          const { concept } = body as { concept: string };
+          return new Promise<MockApiReply>((resolve) =>
+            replies.push((level, attempts) => resolve(masteryReply(concept, level, attempts)))
+          );
+        });
+        return replies;
+      };
+
+      const answerTwice = async () => {
+        const first = useAppStore.getState().syncMasteryToBackend('Test Concept', true);
+        const second = useAppStore.getState().syncMasteryToBackend('Test Concept', true);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return [first, second] as const;
+      };
+
+      it('keeps the newer record when the reply to an earlier answer arrives last', async () => {
+        const replies = heldReplies();
+        const [first, second] = await answerTwice();
+        expect(replies).toHaveLength(2);
+
+        replies[1](0.855, 2);
+        await second;
+        // The older reply, which used to replace the record (1 answer, 62%)
+        replies[0](0.615, 1);
+        await first;
+
+        expect(useAppStore.getState().masteryMap['Test Concept']).toMatchObject({
+          masteryLevel: 0.855,
+          attempts: 2,
+          correctAttempts: 2,
+        });
+      });
+
+      it('takes the reply that counts more answers when the backend recorded them in another order', async () => {
+        const replies = heldReplies();
+        const [first, second] = await answerTwice();
+
+        // The backend recorded the second answer first, so the first one's reply counts both
+        replies[1](0.615, 1);
+        await second;
+        replies[0](0.855, 2);
+        await first;
+
+        expect(useAppStore.getState().masteryMap['Test Concept']).toMatchObject({
+          masteryLevel: 0.855,
+          attempts: 2,
+        });
+      });
+
+      it('takes the reply to a later answer that counts fewer answers (a reset elsewhere)', async () => {
+        mockApi.on(MASTERY, masteryReply('Test Concept', 0.92, 6, 6, 'mastered'));
+        await useAppStore.getState().syncMasteryToBackend('Test Concept', true);
+
+        // Another tab of this browser reset the learner; this answer is its first since
+        mockApi.on(MASTERY, masteryReply('Test Concept', 0.615, 1));
+        await useAppStore.getState().syncMasteryToBackend('Test Concept', true);
+
+        expect(useAppStore.getState().masteryMap['Test Concept']).toMatchObject({
+          masteryLevel: 0.615,
+          attempts: 1,
+          band: 'in_progress',
+        });
+      });
+    });
+
+    describe('a profile load or a reset while an answer is on its way', () => {
+      /** Hold each reply to a route until the test sends it. */
+      const held = (route: string) => {
+        const replies: Array<(reply: MockApiReply) => void> = [];
+        mockApi.on(route, () => new Promise<MockApiReply>((resolve) => replies.push(resolve)));
+        return replies;
+      };
+
+      /** A profile reply: each concept's level and answers (all correct). */
+      const profile = (concepts: Record<string, [level: number, attempts: number]>) =>
+        json({
+          student_id: 'l-0123456789abcdef0123456789abcdef',
+          overall_ability: 0.3,
+          mastery_levels: Object.fromEntries(
+            Object.entries(concepts).map(([concept, [level]]) => [concept, level])
+          ),
+          concepts: Object.fromEntries(
+            Object.entries(concepts).map(([concept, [level, attempts]]) => [
+              concept,
+              {
+                mastery_level: level,
+                attempts,
+                correct_attempts: attempts,
+                mastery_band: 'in_progress',
+              },
+            ])
+          ),
+          updated_at: '2026-01-01T00:00:00Z',
+        });
+
+      const sent = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+      it('keeps the record of an answer given after the profile was requested', async () => {
+        const profileReplies = held(PROFILE);
+        mockApi.on(MASTERY, masteryReply('Test Concept', 0.615, 1));
+
+        const load = useAppStore.getState().loadMasteryFromBackend();
+        await sent();
+        await useAppStore.getState().syncMasteryToBackend('Test Concept', true);
+        // The backend read the profile before it recorded the answer
+        profileReplies[0](profile({ 'Other Concept': [0.855, 2] }));
+        await load;
+
+        const { masteryMap } = useAppStore.getState();
+        expect(masteryMap['Test Concept']).toMatchObject({ masteryLevel: 0.615, attempts: 1 });
+        expect(masteryMap['Other Concept']).toMatchObject({ masteryLevel: 0.855, attempts: 2 });
+      });
+
+      it('takes a profile that counts more answers than that record', async () => {
+        const profileReplies = held(PROFILE);
+        mockApi.on(MASTERY, masteryReply('Test Concept', 0.615, 1));
+
+        const load = useAppStore.getState().loadMasteryFromBackend();
+        await sent();
+        await useAppStore.getState().syncMasteryToBackend('Test Concept', true);
+        // Read after this answer and two more from another tab
+        profileReplies[0](profile({ 'Test Concept': [0.916, 3] }));
+        await load;
+
+        expect(useAppStore.getState().masteryMap['Test Concept']).toMatchObject({
+          masteryLevel: 0.916,
+          attempts: 3,
+        });
+      });
+
+      it('takes a profile requested after the reply to the answer', async () => {
+        mockApi.on(MASTERY, masteryReply('Test Concept', 0.615, 1));
+        await useAppStore.getState().syncMasteryToBackend('Test Concept', true);
+
+        // Another tab reset the learner since
+        mockApi.on(PROFILE, profile({}));
+        await useAppStore.getState().loadMasteryFromBackend();
+
+        expect(useAppStore.getState().masteryMap).toEqual({});
+      });
+
+      it('drops the reply to an answer given before a reset', async () => {
+        const answerReplies = held(MASTERY);
+        mockApi.on(RESET, json({ student_id: 'default', mastery_levels: {} }));
+
+        const sync = useAppStore.getState().syncMasteryToBackend('Test Concept', true);
+        await sent();
+        await useAppStore.getState().resetMasteryOnBackend();
+        // The backend recorded the answer before the reset
+        answerReplies[0](masteryReply('Test Concept', 0.615, 1));
+        await sync;
+
+        expect(useAppStore.getState().masteryMap).toEqual({});
+
+        // An answer given after the reset counts
+        mockApi.on(MASTERY, masteryReply('Test Concept', 0.1, 1, 0, 'to_learn'));
+        await useAppStore.getState().syncMasteryToBackend('Test Concept', false);
+        expect(useAppStore.getState().masteryMap['Test Concept']).toMatchObject({
+          masteryLevel: 0.1,
+          attempts: 1,
+        });
+      });
+
+      it('drops a profile requested before a reset', async () => {
+        const profileReplies = held(PROFILE);
+        mockApi.on(RESET, json({ student_id: 'default', mastery_levels: {} }));
+
+        const load = useAppStore.getState().loadMasteryFromBackend();
+        await sent();
+        await useAppStore.getState().resetMasteryOnBackend();
+        profileReplies[0](profile({ 'Test Concept': [0.855, 2] }));
+        await load;
+
+        expect(useAppStore.getState().masteryMap).toEqual({});
+        expect(useAppStore.getState().isSyncing).toBe(false);
+      });
     });
   });
 
@@ -297,10 +536,11 @@ describe('useAppStore', () => {
       await syncSettled();
 
       expect(mockApi.calls(MASTERY)[0].body).toEqual({ concept: 'Sync Concept', correct: true });
-      // The backend's estimate replaces the optimistic local value
+      // The backend's estimate and counts are kept
       const entry = useAppStore.getState().masteryMap['Sync Concept'];
       expect(entry.masteryLevel).toBe(0.52);
       expect(entry.attempts).toBe(3);
+      expect(entry.correctAttempts).toBe(3);
     });
 
     it('records the detail of a failed sync', async () => {
@@ -352,6 +592,61 @@ describe('useAppStore', () => {
       expect(mastery('Concept A')).toBe(0.8);
       expect(mastery('Concept B')).toBe(0.5);
       expect(useAppStore.getState()).toMatchObject({ isSyncing: false, lastSyncError: null });
+      // A backend from before #350 sends no answers, so none of these counts as mastered
+      expect(useAppStore.getState().masteryMap['Concept A']).toEqual({
+        conceptName: 'Concept A',
+        masteryLevel: 0.8,
+        attempts: 0,
+        correctAttempts: 0,
+        lastAssessed: '2024-01-01T00:00:00Z',
+      });
+    });
+
+    it("reads each concept's answers and band", async () => {
+      mockApi.on(
+        PROFILE,
+        json({
+          student_id: 'l-0123456789abcdef0123456789abcdef',
+          overall_ability: 0.6,
+          mastery_levels: { 'Concept A': 0.916, 'Concept B': 0.855 },
+          concepts: {
+            'Concept A': {
+              mastery_level: 0.916,
+              attempts: 5,
+              correct_attempts: 4,
+              mastery_band: 'mastered',
+            },
+            'Concept B': {
+              mastery_level: 0.855,
+              attempts: 2,
+              correct_attempts: 2,
+              mastery_band: 'in_progress',
+            },
+          },
+          updated_at: '2026-01-01T00:00:00Z',
+        })
+      );
+
+      await useAppStore.getState().loadMasteryFromBackend();
+
+      expect(useAppStore.getState().masteryMap).toEqual({
+        'Concept A': {
+          conceptName: 'Concept A',
+          masteryLevel: 0.916,
+          attempts: 5,
+          correctAttempts: 4,
+          band: 'mastered',
+          lastAssessed: '2026-01-01T00:00:00Z',
+        },
+        'Concept B': {
+          conceptName: 'Concept B',
+          masteryLevel: 0.855,
+          attempts: 2,
+          correctAttempts: 2,
+          band: 'in_progress',
+          lastAssessed: '2026-01-01T00:00:00Z',
+        },
+      });
     });
 
     it('records the detail of a failed load', async () => {
@@ -365,7 +660,13 @@ describe('useAppStore', () => {
 
   describe('Reset Mastery', () => {
     const someMastery = {
-      'Concept A': { conceptName: 'Concept A', masteryLevel: 0.8, attempts: 5, lastAssessed: '2024-01-01' },
+      'Concept A': {
+        conceptName: 'Concept A',
+        masteryLevel: 0.8,
+        attempts: 5,
+        correctAttempts: 4,
+        lastAssessed: '2024-01-01',
+      },
     };
 
     it('resets mastery on backend', async () => {
@@ -401,19 +702,21 @@ describe('useAppStore', () => {
       setHighlightedConcepts(['Concept']);
       setLastQuery('Query');
       updateMastery('Test', true);
+      await syncSettled();
 
       const state = useAppStore.getState();
       expect(state.highlightedConcepts).toEqual(['Concept']);
       expect(state.lastQuery).toBe('Query');
       expect(state.masteryMap['Test']).toBeDefined();
-      await syncSettled();
     });
   });
 });
 
 describe('masteryLevelOf', () => {
   it('returns the stored mastery or the initial mastery', () => {
-    const map = { A: { conceptName: 'A', masteryLevel: 0.9, attempts: 1, lastAssessed: null } };
+    const map = {
+      A: { conceptName: 'A', masteryLevel: 0.9, attempts: 1, correctAttempts: 1, lastAssessed: null },
+    };
 
     expect(masteryLevelOf(map, 'A')).toBe(0.9);
     expect(masteryLevelOf(map, 'B')).toBe(0.3);

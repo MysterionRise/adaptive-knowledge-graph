@@ -1,5 +1,6 @@
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import Quiz from '@/components/Quiz';
+import { getLearnerId } from '@/lib/learner-id';
 import { useAppStore } from '@/lib/store';
 import { json, mockApi, pending, type MockApiHandler } from './helpers/mockApi';
 
@@ -30,10 +31,20 @@ jest.mock('@/lib/api-client', () => {
 
 // Mock MasteryIndicator component
 jest.mock('@/components/MasteryIndicator', () => {
-  return function MockMasteryIndicator({ mastery, targetDifficulty, topic }: any) {
+  return function MockMasteryIndicator({
+    mastery,
+    attempts,
+    correctAttempts,
+    band,
+    targetDifficulty,
+    topic,
+  }: any) {
     return (
       <div data-testid="mastery-indicator">
         <span data-testid="mastery-value">{Math.round(mastery * 100)}%</span>
+        <span data-testid="evidence-value">
+          {attempts}/{correctAttempts}/{band ?? 'none'}
+        </span>
         <span data-testid="difficulty-value">{targetDifficulty}</span>
         {topic && <span data-testid="topic-value">{topic}</span>}
       </div>
@@ -89,6 +100,8 @@ const defaultRoutes: Record<string, MockApiHandler> = {
       new_mastery: correct ? 0.45 : 0.2,
       target_difficulty: correct ? 'medium' : 'easy',
       total_attempts: 1,
+      correct_attempts: correct ? 1 : 0,
+      mastery_band: correct ? 'in_progress' : 'to_learn',
     });
   },
   [RECOMMENDATIONS]: () =>
@@ -298,6 +311,48 @@ describe('Quiz Component', () => {
       expect(screen.getByTestId('topic-value')).toHaveTextContent('The Civil War');
       expect(screen.getByTestId('mastery-value')).toHaveTextContent('90%');
     });
+
+    it('shows no answer count with a level of the adaptive quiz that the page has no record of', async () => {
+      // The profile could not be loaded, and the API's level for the topic rests on answers
+      const failure = () => json({ detail: 'An internal error occurred' }, 500);
+      mockBackend({
+        [PROFILE]: failure,
+        [MASTERY]: failure,
+        [GENERATE_ADAPTIVE]: () =>
+          json({ ...singleQuestionQuiz, student_mastery: 0.85, target_difficulty: 'hard' }),
+      });
+      await renderQuiz();
+      fireEvent.click(screen.getByText('Start Adaptive Assessment'));
+      await screen.findByText('Single question?');
+
+      // The cards used to say "No answers yet" next to 85%
+      for (const evidence of screen.getAllByTestId('evidence-value')) {
+        expect(evidence).toHaveTextContent(/^\/\/none$/);
+      }
+      expect(screen.getAllByTestId('mastery-value')[0]).toHaveTextContent('85%');
+
+      fireEvent.click(screen.getByText('Correct'));
+      fireEvent.click(screen.getByText('Submit Answer'));
+      await waitForMasterySync();
+      expect(screen.getByText('Mastery:').closest('p')).toHaveTextContent(/^Mastery: 85%$/);
+
+      fireEvent.click(screen.getByText('Finish Quiz'));
+      const results = await screen.findByRole('dialog');
+      expect(within(results).getByText(/^Current Mastery:/)).toHaveTextContent(
+        /^Current Mastery: 85%$/
+      );
+      await waitFor(() => expect(callsTo(RECOMMENDATIONS)).toHaveLength(1));
+    });
+
+    it('shows no answers with the initial level of the adaptive quiz', async () => {
+      mockBackend({ [GENERATE_ADAPTIVE]: () => json(singleQuestionQuiz) });
+      await renderQuiz();
+      fireEvent.click(screen.getByText('Start Adaptive Assessment'));
+      await screen.findByText('Single question?');
+
+      expect(screen.getAllByTestId('mastery-value')[0]).toHaveTextContent('30%');
+      expect(screen.getAllByTestId('evidence-value')[0]).toHaveTextContent('0/0/none');
+    });
   });
 
   describe('Quiz Generation', () => {
@@ -361,6 +416,8 @@ describe('Quiz Component', () => {
         topic: 'The American Revolution',
         num_questions: '3',
         subject: 'us_history',
+        // This browser's learner (#350), not the API's shared "default"
+        student_id: getLearnerId(),
       });
     });
 
@@ -499,6 +556,8 @@ describe('Quiz Component', () => {
     };
 
     const optionButton = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
+    /** The mastery line of the answer feedback. */
+    const feedbackMastery = () => screen.getByText('Mastery:').closest('p');
 
     beforeEach(async () => {
       mockBackend({ [GENERATE_ADAPTIVE]: () => json(mockQuizResponse) });
@@ -563,8 +622,44 @@ describe('Quiz Component', () => {
         concept: 'The American Revolution',
         correct: false,
       });
-      // The backend estimate is shown
+      // The backend estimate is shown, with the answers it rests on and the backend's band
       expect(screen.getAllByTestId('mastery-value')[0]).toHaveTextContent('20%');
+      expect(screen.getAllByTestId('evidence-value')[0]).toHaveTextContent('1/0/to_learn');
+      expect(feedbackMastery()).toHaveTextContent('Mastery: 20% (1 answer, 0 correct)');
+    });
+
+    it('shows the previous mastery until the backend has answered', async () => {
+      let reply!: () => void;
+      mockApi.on(MASTERY, ({ body }) => {
+        const { concept } = body as { concept: string };
+        return new Promise((resolve) => {
+          reply = () =>
+            resolve(
+              json({
+                concept,
+                previous_mastery: 0.3,
+                // Rounded to three places, as the API sends it (P(known) 0.6146)
+                new_mastery: 0.615,
+                target_difficulty: 'medium',
+                total_attempts: 1,
+                bkt_p_known: 0.6146,
+                correct_attempts: 1,
+                mastery_band: 'in_progress',
+              })
+            );
+        });
+      });
+
+      fireEvent.click(screen.getByText('Option A'));
+      fireEvent.click(screen.getByText('Submit Answer'));
+      await waitFor(() => expect(callsTo(MASTERY)).toHaveLength(1));
+
+      // No local estimate: until #350 the interface showed 45% (0.3 + 0.15) here
+      expect(feedbackMastery()).toHaveTextContent('Mastery: 30% (No answers yet)');
+
+      act(() => reply());
+      await waitForMasterySync();
+      expect(feedbackMastery()).toHaveTextContent('Mastery: 62% (1 answer, 1 correct)');
     });
 
     it('links to the tutor after a wrong answer', async () => {
@@ -641,9 +736,18 @@ describe('Quiz Component', () => {
         question_results: [
           { question_id: 'q1', related_concept: 'The American Revolution', correct: true },
         ],
-        student_id: 'default',
+        // This browser's learner (#350); the quiz sent the shared "default" before
+        student_id: getLearnerId(),
         subject: 'us_history',
       });
+    });
+
+    it('shows the answers the mastery rests on', async () => {
+      await completeQuiz();
+
+      expect(within(screen.getByRole('dialog')).getByText(/^Current Mastery:/)).toHaveTextContent(
+        'Current Mastery: 45% (1 answer, 1 correct)'
+      );
     });
 
     it('shows a recommendations error with a retry action', async () => {

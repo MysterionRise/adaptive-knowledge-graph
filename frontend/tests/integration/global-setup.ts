@@ -104,7 +104,8 @@ async function globalSetup(_config: FullConfig) {
     `  Ollama: ${ollamaAvailable ? 'AVAILABLE - all tests will run' : 'NOT AVAILABLE - LLM tests will be skipped'}`
   );
 
-  // 5. Reset student profile for clean state
+  // 5. Reset the API's "default" learner (scripts and curl use it; each browser context has a
+  //    learner of its own, #350)
   console.log('Resetting student profile ...');
   try {
     const res = await fetch(`${API_URL}/api/v1/student/reset`, {
