@@ -24,7 +24,7 @@ from backend.app.core.subjects import get_subject
 from backend.app.kg.normalize import singularize
 from backend.app.nlp.llm_client import get_llm_client
 from backend.app.rag.retriever import get_retriever, is_reference_section
-from backend.app.ui_payloads.quiz import Quiz, QuizOption, QuizQuestion
+from backend.app.ui_payloads.quiz import QUIZ_OPTION_IDS, Quiz, QuizOption, QuizQuestion
 
 # Chunks retrieved per quiz before the topic floor. Hybrid retrieval returns ``top_k`` of the
 # fused BM25 and kNN lists, so 5 would keep only about the BM25 top 2 or 3; 10 keeps about
@@ -41,6 +41,21 @@ _TOPIC_STOPWORDS = frozenset(
     | {"is", "are", "was", "were", "do", "does", "did"}
 )
 _WORD_RE = re.compile(r"[^\W_]+")
+
+# The options the prompt asks for (QUIZ_OPTION_IDS): a rule and the lines of the JSON example
+_OPTION_RULE = (
+    f"Give every question exactly {len(QUIZ_OPTION_IDS)} options, with the ids "
+    + ", ".join(f'"{option_id}"' for option_id in QUIZ_OPTION_IDS[:-1])
+    + f' and "{QUIZ_OPTION_IDS[-1]}".'
+)
+_OPTIONS_EXAMPLE = ",\n".join(
+    f'        {{"id": "{option_id}", "text": "An answer"}}' for option_id in QUIZ_OPTION_IDS
+)
+
+
+def _option_id(raw: str) -> str:
+    """An option id as the generator compares and delivers it: stripped and in lower case."""
+    return raw.strip().lower()
 
 
 def _raw_words(text: str) -> list[str]:
@@ -232,11 +247,21 @@ class QuizGenerator:
                 str(q_data.get("difficulty", "medium"))
             )
 
-        options = [QuizOption(**opt) for opt in q_data["options"]]
+        # Ids are read in lower case without surrounding spaces, so "A" to "D" are "a" to "d"
+        options = [
+            QuizOption(id=_option_id(option.id), text=option.text)
+            for option in (QuizOption(**opt) for opt in q_data["options"])
+        ]
         option_ids = [option.id for option in options]
         if len(set(option_ids)) != len(option_ids):
             raise ValueError(f"duplicate option ids {option_ids!r}")
+        # Every delivered question has these options, so a blind guess is right one time in
+        # len(QUIZ_OPTION_IDS): the learner model's guess parameter (BKT_PARAMETERS) is that.
+        if set(option_ids) != set(QUIZ_OPTION_IDS):
+            raise ValueError(f"option ids {option_ids!r} are not exactly {list(QUIZ_OPTION_IDS)!r}")
         correct_option_id = q_data["correct_option_id"]
+        if isinstance(correct_option_id, str):
+            correct_option_id = _option_id(correct_option_id)
         if correct_option_id not in option_ids:
             raise ValueError(f"correct_option_id {correct_option_id!r} matches no option")
 
@@ -279,7 +304,7 @@ class QuizGenerator:
         target_difficulty: Literal["easy", "medium", "hard"] | None = None,
     ) -> str:
         """Build system prompt based on difficulty targeting."""
-        base_prompt = """You are an experienced educator who writes quiz questions that help students learn.
+        base_prompt = f"""You are an experienced educator who writes quiz questions that help students learn.
 Create multiple-choice questions about the requested topic, using only facts from the source passage.
 Leave out anything in the source passage that is not about the topic.
 
@@ -298,24 +323,22 @@ For each question, estimate its difficulty:
   - 0.3-0.6: Medium (requires understanding, some inference)
   - 0.6-1.0: Hard (synthesis, analysis, application of multiple concepts)
 
+{_OPTION_RULE}
 Return the output as a valid JSON object with the following structure:
-{
+{{
   "questions": [
-    {
+    {{
       "text": "Question text here?",
       "options": [
-        {"id": "a", "text": "An answer"},
-        {"id": "b", "text": "An answer"},
-        {"id": "c", "text": "An answer"},
-        {"id": "d", "text": "An answer"}
+{_OPTIONS_EXAMPLE}
       ],
       "correct_option_id": "<id of the correct option>",
       "explanation": "Why the correct answer is right, in one or two sentences that name the facts.",
       "difficulty": "medium",
       "difficulty_score": 0.45
-    }
+    }}
   ]
-}
+}}
 """
         if target_difficulty:
             difficulty_guidance = {

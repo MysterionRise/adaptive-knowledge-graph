@@ -29,7 +29,7 @@ Invariants (the band is the same before and after, at mastery levels in all thre
 | Field that differs, nothing else                                                |
 | ------------------------------------------------------------------------------- |
 | ``attempts``, ``correct_attempts``, ``last_assessed`` of the asked concept      |
-| ``bkt_p_known``, ``bkt_p_transit``, ``bkt_p_slip``, ``bkt_p_guess`` of the same |
+| ``bkt_p_known`` of the same concept                                             |
 | ``concept_name`` inside the record (the key of ``mastery_map`` decides)         |
 | another concept's ``mastery_level``; another concept added; another one removed |
 | ``overall_ability``, ``student_id``, ``created_at``, ``updated_at``             |
@@ -128,9 +128,6 @@ INVARIANTS: list[tuple[FieldPath, tuple[Any, ...]]] = [
     ((*_RECORD, "correct_attempts"), (0, 1, 5)),
     ((*_RECORD, "last_assessed"), (None, datetime(2020, 1, 1), datetime(2031, 6, 1, 12, 0))),
     ((*_RECORD, "bkt_p_known"), (None, 0.01, 0.5, 0.99)),
-    ((*_RECORD, "bkt_p_transit"), (0.0, 0.5, 1.0)),
-    ((*_RECORD, "bkt_p_slip"), (0.0, 0.49, 1.0)),
-    ((*_RECORD, "bkt_p_guess"), (0.0, 0.49, 1.0)),
     ((*_RECORD, "concept_name"), ("civil war", "Reconstruction")),
     ((*_OTHER_RECORD, "mastery_level"), (0.0, 0.39, 0.41, 0.71, 1.0)),
     (("mastery_map", "Gilded Age"), (_NEW_RECORD,)),
@@ -684,21 +681,21 @@ def test_non_adaptive_prompt_has_no_band_text(client, learner_store, quiz_llm):
 # ---------------------------------------------------------------------------
 
 
-def test_answer_route_stores_the_mastery_floor_and_the_p_known_clamp(
-    client, learner_store, monkeypatch
-):
+def test_answer_route_stores_the_mastery_floor(client, learner_store, monkeypatch):
     """Property (e) of ``test_student_bkt_properties.py`` on the public path.
 
-    A stored record with transit 0 and p_known 0.05 gets a wrong answer through
-    ``POST /student/mastery``: p_known falls to its 0.01 clamp, the mastery level stops at
-    the 0.1 floor, and both are persisted. The test is in this module because it needs the
-    learner store; the property module uses no database.
+    A stored record at mastery 0.3 gets a wrong answer through ``POST /student/mastery``:
+    p_known falls to 27/370 (about 0.073), the mastery level stops at the 0.1 floor, and both
+    are persisted. The test is in this module because it needs the learner store; the
+    property module uses no database.
+
+    Until #399 this record had a stored transit of 0 and p_known reached the 0.01 clamp. The
+    parameters are no longer stored, and the defaults never reach that clamp (wrong answers
+    settle at 3/130), so the lower clamp is tested on the function in the property module and
+    the upper one below.
     """
     monkeypatch.setattr(settings, "student_bkt_enabled", True)
-    profile = _profile(0.2)
-    profile = _changed(profile, (*_RECORD, "bkt_p_known"), 0.05)
-    profile = _changed(profile, (*_RECORD, "bkt_p_transit"), 0.0)
-    learner_store.save_profile(profile)
+    learner_store.save_profile(_profile(0.3))  # p_known 0.3 too
 
     response = client.post(
         "/api/v1/student/mastery",
@@ -708,11 +705,34 @@ def test_answer_route_stores_the_mastery_floor_and_the_p_known_clamp(
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["previous_mastery"] == 0.2
-    assert body["bkt_p_known"] == 0.01
+    assert body["previous_mastery"] == 0.3
+    assert body["bkt_p_known"] == round(27 / 370, 4)
     assert body["new_mastery"] == 0.1
     assert body["target_difficulty"] == "easy"
     stored = learner_store.get_profile(LEARNER).mastery_map[CONCEPT]
-    assert stored.bkt_p_known == 0.01
+    assert stored.bkt_p_known == pytest.approx(27 / 370)
     assert stored.mastery_level == 0.1
+    assert stored.attempts == 6
+
+
+def test_answer_route_stores_the_p_known_clamp(client, learner_store, monkeypatch):
+    """The upper clamp on the public path: a correct answer at p_known 0.99 stays at 0.99."""
+    monkeypatch.setattr(settings, "student_bkt_enabled", True)
+    learner_store.save_profile(_profile(0.99))
+
+    response = client.post(
+        "/api/v1/student/mastery",
+        params={"student_id": LEARNER},
+        json={"concept": CONCEPT, "correct": True},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["previous_mastery"] == 0.99
+    assert body["bkt_p_known"] == 0.99
+    assert body["new_mastery"] == 0.99
+    assert body["target_difficulty"] == "hard"
+    stored = learner_store.get_profile(LEARNER).mastery_map[CONCEPT]
+    assert stored.bkt_p_known == 0.99
+    assert stored.mastery_level == 0.99
     assert stored.attempts == 6

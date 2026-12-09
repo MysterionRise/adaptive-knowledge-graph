@@ -8,15 +8,20 @@ with a learning step:
     p_known   = posterior + (1 - posterior) * transit     the learning step
     p_known   = min(0.99, max(0.01, p_known))             the clamp
 
-The defaults are transit 0.1, slip 0.1 and guess 0.25.
+The defaults are ``BKT_PARAMETERS`` (``backend/app/student/models.py``): transit 0.02, slip
+0.1 and guess 0.25 since #399 (the transit was 0.1 before; why it changed is in
+``test_student_calibration.py``). Every learner and every concept uses them: they are not
+stored with the learner, so a test of other parameters passes them to the function, or
+replaces the constant the service module reads.
 
 "A correct answer never lowers p_known, an incorrect one never raises it" does not hold for
 this update. Two regions break it, and both are how BKT with a learning step and a clamp
 behaves, not defects:
 
-- Below the wrong-answer fixed point (3/26, about 0.1154, with the defaults) the learning step
-  outweighs the evidence, so a wrong answer raises p_known: 0.10 becomes 0.1131 and 0.01
-  becomes 0.1012. That is 116 of the 1001 priors k/1000.
+- Below the wrong-answer fixed point (3/130, about 0.0231, with the defaults) the learning
+  step outweighs the evidence, so a wrong answer raises p_known: 0.01 becomes 0.0213 and 0
+  becomes 0.02. That is 24 of the 1001 priors k/1000. From the initial mastery 0.3 p_known
+  never gets there: wrong answers approach 3/130 from above.
 - A stored value above the clamp is lowered by a correct answer: 1.0 becomes 0.99.
 
 The properties that do hold, and that this module tests:
@@ -26,10 +31,11 @@ The properties that do hold, and that this module tests:
     max(prior, fixed point).
 (c) A correct answer never lowers p_known for priors in [0.01, 0.99].
 (d) The result always lies in [0.01, 0.99].
-(e) After a BKT update through the service, mastery_level is max(0.1, p_known).
+(e) After a BKT update through the service, mastery_level is max(0.1, p_known). With the
+    defaults the 0.1 floor binds: one wrong answer from 0.3 gives p_known 27/370 (0.073).
 (f) overall_ability is the mean of the tracked mastery levels.
 (g) The default parameters are plausible: guess < 0.5, slip < 0.5 and 1 - slip > guess.
-(h) The fixed point with the defaults is 3/26.
+(h) The fixed point with the defaults is 3/130.
 
 (a) to (d) are checked on a grid of priors for the defaults and for every plausible parameter
 triple in ``PLAUSIBLE``. (a) and (c) need 1 - slip >= guess: outside that constraint the
@@ -56,13 +62,20 @@ from statistics import fmean
 import pytest
 
 from backend.app.core.settings import Settings, settings
-from backend.app.student.models import ConceptMastery, StudentProfile
+from backend.app.student import student_service as student_service_module
+from backend.app.student.models import (
+    BKT_PARAMETERS,
+    BKTParameters,
+    ConceptMastery,
+    StudentProfile,
+)
 from backend.app.student.student_service import StudentService
 
 pytestmark = pytest.mark.unit
 
 SEED = 210
-FIXED_POINT = 3 / 26  # wrong-answer fixed point with the default parameters
+DEFAULTS = (BKT_PARAMETERS.transit, BKT_PARAMETERS.slip, BKT_PARAMETERS.guess)
+FIXED_POINT = 3 / 130  # wrong-answer fixed point with the default parameters
 TOLERANCE = 1e-12  # for comparisons at a fixed point, where rounding decides the last bit
 
 _rng = random.Random(SEED)
@@ -72,9 +85,9 @@ FINE_GRID = tuple(k / 1000 for k in range(1001))
 # Priors for the parameter grid: k/200 plus 50 seeded draws, 0.0 and 1.0 included.
 PRIORS = tuple(k / 200 for k in range(201)) + tuple(_rng.random() for _ in range(50))
 # (transit, slip, guess) with slip < 0.5, guess < 0.5 and 1 - slip > guess: a lattice that
-# includes the defaults, plus 20 seeded draws.
+# includes the defaults and the transit 0.1 used before #399, plus 20 seeded draws.
 PLAUSIBLE = tuple(
-    itertools.product((0.0, 0.05, 0.1, 0.3), (0.0, 0.05, 0.1, 0.3, 0.49), (0.0, 0.1, 0.25, 0.49))
+    itertools.product((0.0, 0.02, 0.1, 0.3), (0.0, 0.05, 0.1, 0.3, 0.49), (0.0, 0.1, 0.25, 0.49))
 ) + tuple((_rng.random() / 2, _rng.random() / 2, _rng.random() / 2) for _ in range(20))
 
 
@@ -84,18 +97,14 @@ def _in_clamp(prior: float) -> bool:
 
 @cache
 def _bkt(
-    prior: float, correct: bool, transit: float = 0.1, slip: float = 0.1, guess: float = 0.25
+    prior: float,
+    correct: bool,
+    transit: float = DEFAULTS[0],
+    slip: float = DEFAULTS[1],
+    guess: float = DEFAULTS[2],
 ) -> float:
-    """One update of the shipped function from ``prior``."""
-    record = ConceptMastery(
-        concept_name="c",
-        mastery_level=prior,
-        bkt_p_known=prior,
-        bkt_p_transit=transit,
-        bkt_p_slip=slip,
-        bkt_p_guess=guess,
-    )
-    return StudentService._update_mastery_bkt(record, correct)
+    """One update of the shipped function from ``prior``, with the defaults unless given."""
+    return StudentService._update_mastery_bkt(prior, correct, BKTParameters(transit, slip, guess))
 
 
 def _textbook_bkt(prior: float, correct: bool, transit: float, slip: float, guess: float) -> float:
@@ -143,8 +152,7 @@ def _answers(rng: random.Random, concepts: tuple[str, ...], count: int) -> list[
 
 def test_default_parameters_are_plausible():
     """(g) guess < 0.5, slip < 0.5, and knowing the concept makes a correct answer more likely."""
-    record = ConceptMastery(concept_name="c")
-    transit, slip, guess = record.bkt_p_transit, record.bkt_p_slip, record.bkt_p_guess
+    transit, slip, guess = DEFAULTS
 
     assert guess < 0.5
     assert slip < 0.5
@@ -152,15 +160,28 @@ def test_default_parameters_are_plausible():
     assert 0 < transit < 1
 
 
-def test_default_parameters_are_transit_0_1_slip_0_1_guess_0_25():
-    """The values behind 3/26, the 116 raised priors and the worked examples."""
-    record = ConceptMastery(concept_name="c")
+def test_default_parameters_are_transit_0_02_slip_0_1_guess_0_25():
+    """The values behind 3/130, the 24 raised priors and the worked examples.
 
-    assert (record.bkt_p_transit, record.bkt_p_slip, record.bkt_p_guess) == (0.1, 0.1, 0.25)
+    The transit was 0.1 until #399 (fixed point 3/26, 116 raised priors).
+    """
+    assert BKT_PARAMETERS == BKTParameters(transit=0.02, slip=0.1, guess=0.25)
+    # The function's default is the same constant
+    for prior in (0.0, 0.3, 0.77, 1.0):
+        for correct in (True, False):
+            assert StudentService._update_mastery_bkt(prior, correct) == _bkt(prior, correct)
+
+
+def test_parameters_are_not_stored_with_the_learner():
+    """No per-record parameters: every update uses BKT_PARAMETERS (#399)."""
+    assert [name for name in ConceptMastery.model_fields if name.startswith("bkt_")] == [
+        "bkt_p_known"
+    ]
 
 
 def test_parameter_grid_is_plausible_and_includes_the_defaults():
-    assert (0.1, 0.1, 0.25) in PLAUSIBLE
+    assert DEFAULTS in PLAUSIBLE
+    assert (0.1, 0.1, 0.25) in PLAUSIBLE  # the parameters before #399
     assert len(set(PLAUSIBLE)) == len(PLAUSIBLE) == 100
     for transit, slip, guess in PLAUSIBLE:
         assert 0 <= transit < 1
@@ -169,9 +190,9 @@ def test_parameter_grid_is_plausible_and_includes_the_defaults():
         assert 1 - slip > guess
 
 
-def test_wrong_answer_fixed_point_with_the_defaults_is_3_over_26():
-    """(h) 3/26 maps to itself, and wrong answers converge to it from both sides."""
-    assert _wrong_answer_fixed_point(0.1, 0.1, 0.25) == pytest.approx(FIXED_POINT, abs=TOLERANCE)
+def test_wrong_answer_fixed_point_with_the_defaults_is_3_over_130():
+    """(h) 3/130 maps to itself, and wrong answers converge to it from both sides."""
+    assert _wrong_answer_fixed_point(*DEFAULTS) == pytest.approx(FIXED_POINT, abs=TOLERANCE)
     assert _bkt(FIXED_POINT, False) == pytest.approx(FIXED_POINT, abs=TOLERANCE)
 
     for start in (0.01, 0.3, 0.99):
@@ -197,12 +218,12 @@ def test_fixed_point_formula_matches_the_update():
 @pytest.mark.parametrize(
     ("prior", "correct", "expected"),
     [
-        (0.3, True, 115 / 178),  # posterior 54/89, about 0.6461 after the learning step
-        (0.3, False, 11 / 74),  # posterior 2/37, about 0.1486 after the learning step
-        (0.10, False, 31 / 274),  # about 0.1131: raised, 0.10 is below the fixed point
-        (0.01, False, 301 / 2974),  # about 0.1012: raised
-        (0.0, False, 0.1),  # posterior 0, then the learning step alone
-        (0.0, True, 0.1),  # a correct answer does not move a prior of 0 either
+        (0.3, True, 547 / 890),  # posterior 54/89, about 0.6146 after the learning step
+        (0.3, False, 27 / 370),  # posterior 2/37, about 0.0730 after the learning step
+        (0.10, False, 47 / 1370),  # about 0.0343: lowered, 0.10 is above the fixed point
+        (0.01, False, 317 / 14870),  # about 0.0213: raised, 0.01 is below it
+        (0.0, False, 0.02),  # posterior 0, then the learning step alone
+        (0.0, True, 0.02),  # a correct answer does not move a prior of 0 either
         (0.99, True, 0.99),  # the clamp holds a value at its upper end
         (1.0, True, 0.99),  # the clamp lowers a stored 1.0
         (1.0, False, 0.99),  # a prior of 1 is not moved by evidence; the clamp returns 0.99
@@ -228,7 +249,7 @@ def test_impossible_evidence_keeps_the_prior_before_the_learning_step():
 
 def test_update_is_textbook_bkt_with_a_learning_step_and_a_clamp():
     """The shipped function against the definition, computed in exact rational arithmetic."""
-    cases = [(prior, 0.1, 0.1, 0.25) for prior in FINE_GRID[::10]]
+    cases = [(prior, *DEFAULTS) for prior in FINE_GRID[::10]]
     cases += [
         (prior, *triple) for triple in PLAUSIBLE for prior in (0.0, 0.01, 0.2, 0.5, 0.8, 0.99, 1.0)
     ]
@@ -248,17 +269,21 @@ def test_update_is_textbook_bkt_with_a_learning_step_and_a_clamp():
 
 
 def test_wrong_answer_raises_p_known_only_below_the_fixed_point():
-    """Documented behaviour: with the defaults, 116 of 1001 priors rise on a wrong answer."""
+    """Documented behaviour: with the defaults, 24 of 1001 priors rise on a wrong answer.
+
+    They are 0.000 to 0.023, the priors below 3/130. With the transit 0.1 used before #399
+    the region reached up to 3/26 (116 priors), above the 0.1 mastery floor.
+    """
     raised = [prior for prior in FINE_GRID if _bkt(prior, False) > prior]
     lowered = [prior for prior in FINE_GRID if _bkt(prior, False) < prior]
 
     assert raised == [prior for prior in FINE_GRID if prior < FIXED_POINT]
-    assert len(raised) == 116
-    # 3/26 is not on the grid: every other prior is strictly lowered.
+    assert len(raised) == 24
+    # 3/130 is not on the grid: every other prior is strictly lowered.
     assert lowered == [prior for prior in FINE_GRID if prior > FIXED_POINT]
-    assert len(lowered) == 885
-    assert _bkt(0.10, False) == pytest.approx(0.1131, abs=5e-5)
-    assert _bkt(0.01, False) == pytest.approx(0.1012, abs=5e-5)
+    assert len(lowered) == 977
+    assert _bkt(0.01, False) == pytest.approx(0.0213, abs=5e-5)
+    assert _bkt(0.10, False) == pytest.approx(0.0343, abs=5e-5)  # lowered, not raised
 
 
 def test_correct_answer_lowers_p_known_only_above_the_clamp():
@@ -393,33 +418,42 @@ def test_implausible_parameters_invert_the_evidence():
     assert _bkt(0.5, False, 0.1, 0.6, 0.6) == pytest.approx(0.64, abs=TOLERANCE)
 
 
-def test_update_starts_from_mastery_level_when_p_known_is_unset():
+def test_update_starts_from_mastery_level_when_p_known_is_unset(monkeypatch):
+    """A record without p_known (stored in linear mode, or never answered) starts from its level."""
+    monkeypatch.setattr(settings, "student_bkt_enabled", True)
+    service = _service_without_storage()
     for prior in PRIORS:
         for correct in (True, False):
             record = ConceptMastery(concept_name="c", mastery_level=prior, bkt_p_known=None)
+            profile = StudentProfile(mastery_map={"c": record})
 
-            assert StudentService._update_mastery_bkt(record, correct) == _bkt(prior, correct)
+            service._apply_answer(profile, "c", correct)
+
+            assert record.bkt_p_known == _bkt(prior, correct)
 
 
 # ---------------------------------------------------------------------------
 # (e), (f): what the service stores after an answer
 # ---------------------------------------------------------------------------
 
-CONCEPTS = ("Fresh", "Stored", "No learning")
+CONCEPTS = ("Fresh", "Stored", "Below the floor")
 
 
 def _seeded_profile(rng: random.Random) -> StudentProfile:
     """A learner with two stored concepts; "Fresh" gets its record on the first answer.
 
-    "Stored" has a mastery level anywhere in [0, 1] and no p_known yet. "No learning" has
-    transit 0: an update returns at least its transit, so only a stored transit below 0.1 lets
-    p_known fall under the 0.1 mastery floor.
+    "Stored" has a mastery level anywhere in [0, 1] and no p_known yet. "Below the floor"
+    has p_known 0.05 and the floored level 0.1, the state that wrong answers lead to: with
+    the defaults p_known falls under the 0.1 mastery floor (until #399 only a stored transit
+    below 0.1 let it, and this record had transit 0).
     """
     return StudentProfile(
         student_id="seeded",
         mastery_map={
             "Stored": ConceptMastery(concept_name="Stored", mastery_level=rng.random()),
-            "No learning": ConceptMastery(concept_name="No learning", bkt_p_transit=0.0),
+            "Below the floor": ConceptMastery(
+                concept_name="Below the floor", mastery_level=0.1, bkt_p_known=0.05
+            ),
         },
     )
 
@@ -450,10 +484,36 @@ def test_mastery_level_is_p_known_with_a_floor_of_0_1(monkeypatch):
 
 
 def test_mastery_floor_applies_when_p_known_falls_below_it(monkeypatch):
-    """(e) With transit 0, two wrong answers take p_known from 0.3 to the 0.01 clamp."""
+    """(e) With the defaults, one wrong answer takes p_known from 0.3 below the 0.1 floor.
+
+    p_known keeps falling toward 3/130 and the mastery level stays at the floor.
+    """
     monkeypatch.setattr(settings, "student_bkt_enabled", True)
     service = _service_without_storage()
-    record = ConceptMastery(concept_name="c", mastery_level=0.3, bkt_p_transit=0.0)
+    record = ConceptMastery(concept_name="c", mastery_level=0.3)
+    profile = StudentProfile(mastery_map={"c": record})
+
+    service._apply_answer(profile, "c", correct=False)
+    assert record.bkt_p_known == pytest.approx(27 / 370, abs=TOLERANCE)
+    assert record.mastery_level == 0.1
+
+    service._apply_answer(profile, "c", correct=False)
+    assert record.bkt_p_known == pytest.approx(523 / 17330, abs=TOLERANCE)
+    assert record.mastery_level == 0.1
+
+
+def test_service_stores_the_lower_clamp_and_the_floor(monkeypatch):
+    """(e) With transit 0 (not the default), two wrong answers reach the 0.01 clamp.
+
+    The defaults never reach it (wrong answers settle at 3/130), so the service runs with
+    other parameters here: it reads ``BKT_PARAMETERS`` from its module on every answer.
+    """
+    monkeypatch.setattr(settings, "student_bkt_enabled", True)
+    monkeypatch.setattr(
+        student_service_module, "BKT_PARAMETERS", BKTParameters(transit=0.0, slip=0.1, guess=0.25)
+    )
+    service = _service_without_storage()
+    record = ConceptMastery(concept_name="c", mastery_level=0.3)
     profile = StudentProfile(mastery_map={"c": record})
 
     service._apply_answer(profile, "c", correct=False)
@@ -465,9 +525,32 @@ def test_mastery_floor_applies_when_p_known_falls_below_it(monkeypatch):
     assert record.mastery_level == 0.1
 
 
-def test_default_transit_keeps_p_known_at_or_above_the_mastery_floor():
-    """With transit 0.1 every update returns at least 0.1, so the floor changes nothing."""
-    assert min(_bkt(prior, correct) for prior in FINE_GRID for correct in (True, False)) == 0.1
+def test_default_transit_keeps_p_known_at_or_above_the_transit():
+    """Every update with the defaults returns at least the transit, 0.02 (from a prior of 0)."""
+    assert min(_bkt(prior, correct) for prior in FINE_GRID for correct in (True, False)) == 0.02
+
+
+def test_default_parameters_keep_p_known_at_or_above_the_fixed_point():
+    """From a prior at or above 3/130, neither answer takes p_known below 3/130.
+
+    So p_known stays in [3/130, 0.99] from the initial 0.3: the lower clamp is not reached.
+    """
+    for prior in FINE_GRID:
+        if prior >= FIXED_POINT:
+            for correct in (True, False):
+                assert _bkt(prior, correct) >= FIXED_POINT - TOLERANCE, (prior, correct)
+
+
+def test_default_parameters_take_the_mastery_level_to_its_floor():
+    """The 0.1 floor, not p_known, bounds the mastery level from below with the defaults.
+
+    One wrong answer from any prior below 0.4 takes p_known under 0.1 (0.4 gives exactly
+    0.1). Until #399 (transit 0.1) every update returned at least 0.1, so the floor changed
+    nothing.
+    """
+    assert all(_bkt(prior, False) < 0.1 for prior in FINE_GRID if prior < 0.4)
+    assert all(_bkt(prior, False) > 0.1 for prior in FINE_GRID if prior > 0.4)
+    assert _bkt(0.4, False) == pytest.approx(0.1, abs=TOLERANCE)
 
 
 @pytest.mark.parametrize("bkt_enabled", [True, False], ids=["bkt", "linear"])
@@ -544,5 +627,5 @@ def test_overall_ability_counts_tracked_concepts_only(monkeypatch):
 
     service._apply_answer(profile, "c", correct=True)
 
-    assert profile.mastery_map["c"].mastery_level == pytest.approx(115 / 178, abs=TOLERANCE)
-    assert profile.overall_ability == pytest.approx((0.9 + 0.2 + 115 / 178) / 3, abs=TOLERANCE)
+    assert profile.mastery_map["c"].mastery_level == pytest.approx(547 / 890, abs=TOLERANCE)
+    assert profile.overall_ability == pytest.approx((0.9 + 0.2 + 547 / 890) / 3, abs=TOLERANCE)
