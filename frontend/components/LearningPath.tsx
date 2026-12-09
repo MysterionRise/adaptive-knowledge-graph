@@ -7,7 +7,7 @@ import {
   MASTERY_BAND_LABELS,
   MASTERY_BAND_STYLES,
   masteryBand,
-  masteryLevelOf,
+  masteryRecordOf,
   type MasteryBand,
 } from '@/lib/mastery';
 import { useAppStore } from '@/lib/store';
@@ -140,8 +140,10 @@ export default function LearningPath({
     );
   }
 
-  const masteryLevels = steps.map((step) => masteryLevelOf(masteryMap, step.name));
-  const bands = masteryLevels.map(masteryBand);
+  const records = steps.map((step) => masteryRecordOf(masteryMap, step.name));
+  const masteryLevels = records.map((record) => record.masteryLevel);
+  // The API's band: "mastered" needs enough answers, not only a high level
+  const bands = records.map(masteryBand);
 
   return (
     <div className={`relative ${className}`}>

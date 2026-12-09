@@ -422,6 +422,9 @@ This is a proof of concept and pilot prototype. Known limitations:
 - **No identity or tenancy.** Learner profiles are selected by a `student_id`
   parameter; there are no user accounts or roles
   ([#73](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/73)).
+  The interface gives each browser a random learner ID, kept in localStorage,
+  so visitors do not share progress; the ID is not an account, and anyone who
+  knows it can read or change that learner's profile.
 - **No server-side grading.** Quiz answers are sent to the browser and graded
   there ([#74](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/74)).
 - **Heuristic evaluation.** The metrics come from keyword and source matching
@@ -434,9 +437,8 @@ This is a proof of concept and pilot prototype. Known limitations:
   after 12 answers stays within 0.1 of the level those answers support. The
   API counts a concept as mastered only after at least 5 answers, at least 80%
   of them correct, and an estimate of at least 0.7 (`mastery_band`); the
-  interface still shows "Mastered" from an estimate of 0.7 alone until it
-  reads that band. Question difficulty is estimated by the LLM. There is no
-  item response theory (IRT) model.
+  interface shows that band with the answers it rests on. Question difficulty
+  is estimated by the LLM. There is no item response theory (IRT) model.
 - **No LMS integration.** There is no LTI or gradebook support.
 - **Two seeded subjects.** Biology and World History are configured but not
   seeded yet

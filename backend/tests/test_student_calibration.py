@@ -35,7 +35,7 @@ learner data, and learners who do improve are not simulated.
 The band rule ``mastered-v1`` (``backend/app/student/models.py``) needs evidence as well as
 a level of 0.7: at least 5 answers, at least 80% of them correct. After 12 answers it marks
 1.8% of the P = 0.5 learners and 78% of the P = 0.85 ones; the level alone (0.7 and above,
-the interface's rule until it shows this band, #350) would mark 25% and 95%.
+the interface's rule before it showed this band, #350) would mark 25% and 95%.
 
 #399 also counts the learners shown mastered at least once within the 12 answers. The band
 follows the running record, so a learner with a lucky start, such as the demo plan's 4 of

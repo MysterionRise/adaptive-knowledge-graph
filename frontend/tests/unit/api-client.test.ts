@@ -10,10 +10,13 @@ import ApiClient, {
   STREAM_IDLE_TIMEOUT_MS,
 } from '@/lib/api-client';
 import { ApiError, isAbortError } from '@/lib/api-errors';
+import { LEARNER_ID_STORAGE_KEY } from '@/lib/learner-id';
 import type { AdaptiveQuiz } from '@/lib/types';
 import { MockApi, json, pending } from './helpers/mockApi';
 
 const BASE_URL = 'http://localhost:8000';
+/** This browser's learner id (`learner-id.ts`), set in localStorage before each test. */
+const LEARNER_ID = 'l-0123456789abcdef0123456789abcdef';
 
 describe('ApiClient', () => {
   const api = new MockApi();
@@ -21,6 +24,7 @@ describe('ApiClient', () => {
 
   beforeEach(() => {
     delete process.env.NEXT_PUBLIC_API_KEY;
+    localStorage.setItem(LEARNER_ID_STORAGE_KEY, LEARNER_ID);
     api.reset();
     client = new ApiClient(BASE_URL, { adapter: api.adapter });
   });
@@ -203,9 +207,11 @@ describe('ApiClient', () => {
       await client.generateAdaptiveQuiz('The Civil War');
 
       const [request] = api.calls('POST /api/v1/quiz/generate-adaptive');
+      // This browser's learner (#350): without it, the API reads its shared "default" learner
       expect(Object.fromEntries(request.params)).toEqual({
         topic: 'The Civil War',
         num_questions: '3',
+        student_id: LEARNER_ID,
       });
       expect(request.config.timeout).toBe(LLM_TIMEOUT_MS);
     });
@@ -270,27 +276,35 @@ describe('ApiClient', () => {
   });
 
   describe('student profile', () => {
-    it('loads the profile', async () => {
-      const profile = { student_id: 'default', overall_ability: 0.3, mastery_levels: { A: 0.5 }, updated_at: 'now' };
+    // Every learner request names this browser's learner (#350); without `student_id` the API
+    // reads and writes its shared "default" learner, which every browser used to share.
+    const learnerOf = (route: string) =>
+      Object.fromEntries(api.calls(route)[0].params).student_id;
+
+    it('loads the profile of this browser\'s learner', async () => {
+      const profile = { student_id: LEARNER_ID, overall_ability: 0.3, mastery_levels: { A: 0.5 }, updated_at: 'now' };
       api.on('GET /api/v1/student/profile', json(profile));
 
       await expect(client.getStudentProfile()).resolves.toEqual(profile);
+      expect(learnerOf('GET /api/v1/student/profile')).toBe(LEARNER_ID);
     });
 
-    it('records an answer', async () => {
+    it('records an answer for this browser\'s learner', async () => {
       api.on('POST /api/v1/student/mastery', json({ concept: 'A', new_mastery: 0.45 }));
 
       await client.updateStudentMastery('A', true);
 
       expect(api.calls('POST /api/v1/student/mastery')[0].body).toEqual({ concept: 'A', correct: true });
+      expect(learnerOf('POST /api/v1/student/mastery')).toBe(LEARNER_ID);
     });
 
-    it('resets the profile', async () => {
-      api.on('POST /api/v1/student/reset', json({ student_id: 'default', mastery_levels: {} }));
+    it('resets the profile of this browser\'s learner', async () => {
+      api.on('POST /api/v1/student/reset', json({ student_id: LEARNER_ID, mastery_levels: {} }));
 
       await client.resetStudentProfile();
 
       expect(api.calls('POST /api/v1/student/reset')).toHaveLength(1);
+      expect(learnerOf('POST /api/v1/student/reset')).toBe(LEARNER_ID);
     });
   });
 

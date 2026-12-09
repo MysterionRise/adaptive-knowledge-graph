@@ -1,5 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import PostQuizRecommendations from '@/components/PostQuizRecommendations';
+import type { ConceptMastery } from '@/lib/mastery';
+import { useAppStore } from '@/lib/store';
 import type { RecommendationResponse } from '@/lib/types';
 
 const longText = `${'The Stamp Act taxed printed materials in the colonies. '.repeat(5)}End of passage.`;
@@ -127,6 +129,59 @@ describe('PostQuizRecommendations', () => {
       expect(within(teaParty).getByText('Related')).toBeInTheDocument();
       // Unknown mastery is shown as the initial mastery
       expect(within(teaParty).getByText('30%')).toBeInTheDocument();
+    });
+
+    describe('mastery bars', () => {
+      /** Remediation whose first prerequisite, the Stamp Act, is at `mastery`. */
+      const stampActAt = (mastery: number): RecommendationResponse => ({
+        ...remediation,
+        remediation: [
+          {
+            ...remediation.remediation[0],
+            prerequisites: [{ name: 'Stamp Act', mastery, relationship_type: 'PREREQ' }],
+          },
+        ],
+      });
+      const stampActBar = () =>
+        (screen.getByText('Stamp Act').closest('div.p-3') as HTMLElement).querySelector(
+          '.h-full'
+        );
+      const learnerRecord = (record: Omit<ConceptMastery, 'conceptName' | 'lastAssessed'>) =>
+        useAppStore.setState({
+          masteryMap: {
+            'Stamp Act': { conceptName: 'Stamp Act', lastAssessed: null, ...record },
+          },
+        });
+
+      afterEach(() => {
+        // Unmount first, so that clearing the records does not re-render the bars
+        cleanup();
+        useAppStore.setState({ masteryMap: {} });
+      });
+
+      it('colours a prerequisite the API counts as mastered as mastered, as Home does', () => {
+        learnerRecord({ masteryLevel: 0.92, attempts: 6, correctAttempts: 6, band: 'mastered' });
+
+        renderRecommendations({ recommendations: stampActAt(0.92) });
+
+        expect(stampActBar()).toHaveClass('bg-emerald-500');
+      });
+
+      it('colours a high level with too few answers as in progress', () => {
+        // Two correct answers from 0.3: 0.855, but not the five answers mastered needs
+        learnerRecord({ masteryLevel: 0.855, attempts: 2, correctAttempts: 2, band: 'in_progress' });
+
+        renderRecommendations({ recommendations: stampActAt(0.855) });
+
+        expect(stampActBar()).toHaveClass('bg-blue-500');
+      });
+
+      it('never colours a level without answers behind it as mastered', () => {
+        renderRecommendations({ recommendations: stampActAt(0.92) });
+
+        expect(screen.getByText('92%')).toBeInTheDocument();
+        expect(stampActBar()).toHaveClass('bg-blue-500');
+      });
     });
 
     it('lets the learner practise a prerequisite or ask the tutor about it', () => {

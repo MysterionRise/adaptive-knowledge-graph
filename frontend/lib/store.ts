@@ -2,9 +2,9 @@
  * Global application state using Zustand.
  *
  * Used for cross-page communication and shared state: the current subject (remembered in
- * localStorage), graph highlights sent from the chat, and the learner's mastery, which is
- * synced with the backend. The chat's conversations live in a second store, `useChatStore`,
- * kept in sessionStorage for the browser tab.
+ * localStorage), graph highlights sent from the chat, and the mastery of this browser's learner
+ * (`learner-id.ts`), as the backend reports it. The chat's conversations live in a second store,
+ * `useChatStore`, kept in sessionStorage for the browser tab.
  */
 
 import { create } from 'zustand';
@@ -16,7 +16,12 @@ import {
 } from 'zustand/middleware';
 import { apiClient } from './api-client';
 import { describeError } from './api-errors';
-import { INITIAL_MASTERY, type ConceptMastery } from './mastery';
+import {
+  initialMastery,
+  isMasteryBand,
+  storedMasteryOf,
+  type ConceptMastery,
+} from './mastery';
 import type {
   KGExpansionStatus,
   MasteryUpdateResponse,
@@ -49,11 +54,17 @@ interface AppState {
   lastQuery: string | null;
   setLastQuery: (query: string | null) => void;
 
-  // Mastery tracking (synced with backend)
+  // Mastery tracking: the backend's records (level, answers, band), never a local estimate
   masteryMap: Record<string, ConceptMastery>;
+  /** Record an answer; the concept's record changes when the backend has answered. */
   updateMastery: (conceptName: string, correct: boolean) => void;
 
   // Backend sync functions
+  /**
+   * Send an answer and keep the record the backend returns, unless the record already holds
+   * the newer reply to a later answer. A failed request leaves the record as it was and
+   * resolves to null (the reason is in `lastSyncError`).
+   */
   syncMasteryToBackend: (concept: string, correct: boolean) => Promise<MasteryUpdateResponse | null>;
   loadMasteryFromBackend: () => Promise<void>;
   /** Reset the learner profile. Rejects with the API error when the backend reset fails. */
@@ -66,6 +77,22 @@ interface AppState {
 }
 
 type PersistedState = Pick<AppState, 'currentSubject'>;
+
+/**
+ * Answers are numbered in the order they are given, and each concept remembers the answer whose
+ * reply its record holds. Replies to two answers on one concept can arrive out of order: a reply
+ * is dropped when the record already holds the reply to a later answer that counts more
+ * answers, so the record never goes back to an older one. A reply with fewer answers to a later
+ * answer is kept: the learner was reset meanwhile, e.g. in another tab.
+ *
+ * A profile load follows the same rule: a concept keeps the record from the reply to an answer
+ * given after the profile was requested, unless the profile counts more answers. A reset done
+ * here clears the records, and the replies to requests sent before it finished (answers and
+ * profile loads) are dropped, since they may count answers from before the reset.
+ */
+let answersGiven = 0;
+const recordedAnswers = new Map<string, { answer: number; attempts: number }>();
+let resetsDone = 0;
 
 export const useAppStore = create<AppState>()(
   persist(
@@ -102,55 +129,48 @@ export const useAppStore = create<AppState>()(
       masteryMap: {},
 
       updateMastery: (conceptName, correct) => {
-        const current = get().masteryMap[conceptName] || {
-          conceptName,
-          masteryLevel: INITIAL_MASTERY,
-          attempts: 0,
-          lastAssessed: null,
-        };
-
-        // Simple Bayesian-like update (local optimistic update)
-        const delta = correct ? 0.15 : -0.1;
-        const newLevel = Math.max(0.1, Math.min(1, current.masteryLevel + delta));
-
-        set({
-          masteryMap: {
-            ...get().masteryMap,
-            [conceptName]: {
-              ...current,
-              masteryLevel: newLevel,
-              attempts: current.attempts + 1,
-              lastAssessed: new Date().toISOString(),
-            },
-          },
-        });
-
-        // Also sync to backend (fire and forget; failures end up in lastSyncError)
+        // No local estimate in the meantime: the backend's update (BKT) is the only one, so the
+        // interface never shows a level the backend did not compute (fire and forget; failures
+        // end up in lastSyncError).
         void get().syncMasteryToBackend(conceptName, correct);
       },
 
       // Backend sync functions
       syncMasteryToBackend: async (concept, correct) => {
         set({ isSyncing: true, lastSyncError: null });
+        const answer = ++answersGiven;
+        const resets = resetsDone;
 
         try {
           const data = await apiClient.updateStudentMastery(concept, correct);
+          if (resets !== resetsDone) {
+            // The learner was reset while the answer was on its way: keep the cleared records
+            set({ isSyncing: false });
+            return data;
+          }
+          const recorded = recordedAnswers.get(concept);
+          if (recorded && recorded.answer > answer && recorded.attempts > data.total_attempts) {
+            // The reply to a later answer arrived first: keep its newer record
+            set({ isSyncing: false });
+            return data;
+          }
+          recordedAnswers.set(concept, { answer, attempts: data.total_attempts });
 
-          // Update local state with backend response
-          const current = get().masteryMap[concept] || {
-            conceptName: concept,
-            masteryLevel: INITIAL_MASTERY,
-            attempts: 0,
-            lastAssessed: null,
-          };
+          const current = storedMasteryOf(get().masteryMap, concept) ?? initialMastery(concept);
+          // An API from before #350 sends neither the count nor the band: count here, and band
+          // by the same rule (`masteryBand`)
+          const correctAttempts =
+            data.correct_attempts ?? current.correctAttempts + Number(correct);
 
           set({
             masteryMap: {
               ...get().masteryMap,
               [concept]: {
-                ...current,
+                conceptName: concept,
                 masteryLevel: data.new_mastery,
                 attempts: data.total_attempts,
+                correctAttempts,
+                ...(isMasteryBand(data.mastery_band) && { band: data.mastery_band }),
                 lastAssessed: new Date().toISOString(),
               },
             },
@@ -166,19 +186,51 @@ export const useAppStore = create<AppState>()(
 
       loadMasteryFromBackend: async () => {
         set({ isSyncing: true, lastSyncError: null });
+        const answersBefore = answersGiven;
+        const resets = resetsDone;
 
         try {
           const data = await apiClient.getStudentProfile();
+          if (resets !== resetsDone) {
+            // The learner was reset while the profile was on its way: keep the cleared records
+            set({ isSyncing: false });
+            return;
+          }
 
-          // Convert backend format to local format
+          // Convert backend format to local format. An API from before #350 sends only the
+          // levels: those concepts get no answers, so none of them counts as mastered.
           const masteryMap: Record<string, ConceptMastery> = {};
           for (const [concept, level] of Object.entries(data.mastery_levels)) {
             masteryMap[concept] = {
-              conceptName: concept,
+              ...initialMastery(concept),
               masteryLevel: level,
-              attempts: 0, // Backend doesn't return this in profile summary
               lastAssessed: data.updated_at,
             };
+          }
+          for (const [concept, progress] of Object.entries(data.concepts ?? {})) {
+            masteryMap[concept] = {
+              conceptName: concept,
+              masteryLevel: progress.mastery_level,
+              attempts: progress.attempts,
+              correctAttempts: progress.correct_attempts,
+              ...(isMasteryBand(progress.mastery_band) && { band: progress.mastery_band }),
+              lastAssessed: data.updated_at,
+            };
+          }
+
+          // The backend may have read the profile before an answer given since it was
+          // requested: that answer's record stays, unless the profile counts more answers
+          const current = get().masteryMap;
+          for (const [concept, recorded] of recordedAnswers) {
+            const kept = storedMasteryOf(current, concept);
+            const loaded = storedMasteryOf(masteryMap, concept);
+            if (
+              kept &&
+              recorded.answer > answersBefore &&
+              recorded.attempts > (loaded?.attempts ?? 0)
+            ) {
+              masteryMap[concept] = kept;
+            }
           }
 
           set({ masteryMap, isSyncing: false });
@@ -192,7 +244,10 @@ export const useAppStore = create<AppState>()(
 
         try {
           await apiClient.resetStudentProfile();
-          // Clear local state only once the backend profile is reset
+          // Clear local state only once the backend profile is reset; replies to requests sent
+          // before now are dropped when they arrive
+          resetsDone += 1;
+          recordedAnswers.clear();
           set({ masteryMap: {}, isSyncing: false, lastSyncError: null });
         } catch (error) {
           set({ isSyncing: false });

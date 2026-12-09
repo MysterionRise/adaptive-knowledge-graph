@@ -88,6 +88,13 @@ pull the Ollama model first.
    make demo-client-reset
    ```
 
+   This resets the API's `default` learner, which the curl calls and the
+   demo gate use. The web interface sends a random learner ID per browser
+   ([#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)),
+   so a reset from the command line does not reach it: click **Reset Profile
+   (Demo)** on the Assessment page, or present from a private window, which
+   starts with no progress.
+
 Pages to have open:
 
 - Frontend: <http://localhost:3000>
@@ -112,7 +119,8 @@ walkthrough with the [asset capture checklist](DEMO_ASSET_CAPTURE.md).
 5. Open `/`, `/demo-status`, `/graph`, `/chat`, `/assessment` and `/docs`; ask
    one question to warm the caches, then clear it with **New conversation**
    (the chat keeps its conversation for the browser tab, reloads included);
-   `make demo-client-reset`.
+   `make demo-client-reset`, and **Reset Profile (Demo)** on `/assessment` if
+   you answered a quiz question in this browser.
 6. Have the screenshots and the recording from the asset checklist open as a
    backup, close DevTools, mute notifications, set the browser zoom to 125%.
 

@@ -1,7 +1,9 @@
-import { test, expect, quiz } from './fixtures';
+import { test, expect, learnerOf, quiz } from './fixtures';
 import type { Page } from '@playwright/test';
 
 const topicSelect = (page: Page) => page.getByRole('combobox', { name: 'Topic' });
+/** This browser's learner id (#350): `l-` and 32 hex characters, never the API's "default". */
+const LEARNER_ID = /^l-[0-9a-f]{32}$/;
 
 /** Answer the single question correctly and open the results. */
 async function completeQuiz(page: Page) {
@@ -52,6 +54,10 @@ test.describe('Assessment Page', () => {
     const generate = new URL(api.calls('POST /quiz/generate-adaptive')[0].url());
     expect(generate.searchParams.get('topic')).toBe('The American Revolution');
     expect(generate.searchParams.get('subject')).toBe('us_history');
+    // Every learner request names this browser's learner
+    const learner = learnerOf(api.calls('GET /student/profile')[0]);
+    expect(learner).toMatch(LEARNER_ID);
+    expect(generate.searchParams.get('student_id')).toBe(learner);
 
     const stampAct = page.getByRole('button', { name: /^The Stamp Act/ });
     await stampAct.click();
@@ -66,6 +72,12 @@ test.describe('Assessment Page', () => {
       concept: 'The American Revolution',
       correct: true,
     });
+    expect(learnerOf(api.calls('POST /student/mastery')[0])).toBe(learner);
+    // The backend's estimate (one correct answer from 0.3, sent as 0.615) and the answers it
+    // rests on
+    await expect(page.locator('p').filter({ hasText: /^Mastery:/ })).toHaveText(
+      'Mastery: 62% (1 answer, 1 correct)'
+    );
 
     await page.getByRole('button', { name: 'Finish Quiz' }).click();
 
@@ -79,6 +91,7 @@ test.describe('Assessment Page', () => {
     ).toHaveText(['Colonial America', 'The American Revolution']);
     await expect(results.getByText('Target', { exact: true })).toBeVisible();
     await expect.poll(() => api.calls('POST /quiz/recommendations').length).toBe(1);
+    expect(api.calls('POST /quiz/recommendations')[0].postDataJSON().student_id).toBe(learner);
 
     await page.keyboard.press('Escape');
     await expect(results).toBeHidden();
@@ -127,6 +140,8 @@ test.describe('Assessment Page', () => {
 
     await expect(page.getByText('Profile reset to initial state')).toBeVisible();
     expect(api.calls('POST /student/reset')).toHaveLength(1);
+    // This browser's learner, not the API's shared "default"
+    expect(learnerOf(api.calls('POST /student/reset')[0])).toMatch(LEARNER_ID);
   });
 });
 

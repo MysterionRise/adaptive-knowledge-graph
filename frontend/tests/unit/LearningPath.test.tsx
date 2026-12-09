@@ -207,6 +207,7 @@ describe('LearningPath Component', () => {
             conceptName: 'Basic Concept',
             masteryLevel: 0.85,
             attempts: 5,
+            correctAttempts: 5,
             lastAssessed: '2024-01-01',
           },
         },
@@ -228,6 +229,7 @@ describe('LearningPath Component', () => {
               conceptName: 'Intermediate Concept',
               masteryLevel: 0.75,
               attempts: 1,
+              correctAttempts: 1,
               lastAssessed: null,
             },
           },
@@ -238,10 +240,11 @@ describe('LearningPath Component', () => {
     });
 
     it('counts mastered, in-progress and new concepts', async () => {
+      // Mastered needs the answers behind the level (rule mastered-v1, #350): 5 answers, 4 correct
       useAppStore.setState({
         masteryMap: {
-          'Basic Concept': { conceptName: 'Basic Concept', masteryLevel: 0.9, attempts: 3, lastAssessed: null },
-          'Intermediate Concept': { conceptName: 'Intermediate Concept', masteryLevel: 0.1, attempts: 3, lastAssessed: null },
+          'Basic Concept': { conceptName: 'Basic Concept', masteryLevel: 0.9, attempts: 5, correctAttempts: 4, lastAssessed: null },
+          'Intermediate Concept': { conceptName: 'Intermediate Concept', masteryLevel: 0.1, attempts: 3, correctAttempts: 0, lastAssessed: null },
         },
       });
 
@@ -254,10 +257,36 @@ describe('LearningPath Component', () => {
       expect(screen.getByText('To Learn').nextSibling).toHaveTextContent('2');
     });
 
+    it('does not count a high level with few answers as mastered', async () => {
+      // Two correct answers from 0.3 reach 0.855; until #350 that counted as mastered
+      useAppStore.setState({
+        masteryMap: {
+          'Basic Concept': {
+            conceptName: 'Basic Concept',
+            masteryLevel: 0.855,
+            attempts: 2,
+            correctAttempts: 2,
+            band: 'in_progress',
+            lastAssessed: null,
+          },
+        },
+      });
+
+      render(<LearningPath conceptName="Advanced Topic" />);
+      await screen.findByText('Basic Concept');
+
+      expect(screen.getByText('Mastered').nextSibling).toHaveTextContent('0');
+      expect(screen.getByText('In Progress').nextSibling).toHaveTextContent('1');
+      // No step is drawn in the mastered colour (the legend below the path still is)
+      const path = screen.getByRole('list', { name: 'Learning path to Advanced Topic' });
+      expect(path.querySelector('.bg-emerald-500')).toBeNull();
+      expect(path.querySelector('.bg-blue-500')).not.toBeNull();
+    });
+
     it('counts a partly learned concept as in progress', async () => {
       useAppStore.setState({
         masteryMap: {
-          'Intermediate Concept': { conceptName: 'Intermediate Concept', masteryLevel: 0.5, attempts: 1, lastAssessed: null },
+          'Intermediate Concept': { conceptName: 'Intermediate Concept', masteryLevel: 0.5, attempts: 1, correctAttempts: 1, lastAssessed: null },
         },
       });
 

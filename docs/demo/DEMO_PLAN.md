@@ -33,7 +33,9 @@ curl http://localhost:11434/api/tags
 # 4. Start the API (restart it after changing .env)
 make run-api
 
-# 5. Reset the learner profile for a clean demo
+# 5. Reset the API's default learner, the one the curl calls below use.
+#    The web interface has its own learner per browser: start it fresh with
+#    Reset Profile (Demo) on the Assessment page, or in a private window.
 curl -X POST http://localhost:8000/api/v1/student/reset
 
 # 6. Start the frontend
@@ -158,7 +160,9 @@ curl -X POST 'http://localhost:8000/api/v1/quiz/generate-adaptive?topic=The+Civi
 
 ### Step 4: BKT mastery progression (3 min)
 
-Show Bayesian mastery updates live:
+Show Bayesian mastery updates live. The curl calls name no `student_id`, so
+they update the API's `default` learner; the web interface keeps a learner per
+browser and does not show these answers.
 
 ```bash
 # Answer 1 (correct): 0.30 -> 0.615, a large Bayesian jump
@@ -220,7 +224,7 @@ remaining roadmap covers more subjects and deeper evaluation.
 ## Warm-up commands (5 minutes before the demo)
 
 ```bash
-# 1. Reset the profile for a clean state
+# 1. Reset the curl calls' learner ("default") for a clean state
 curl -X POST http://localhost:8000/api/v1/student/reset
 
 # 2. Warm up OpenSearch, Neo4j, the reranker and Ollama with one call.
@@ -230,13 +234,19 @@ curl -X POST http://localhost:8000/api/v1/ask \
   -H 'Content-Type: application/json' \
   -d '{"question":"What was the Stamp Act?","subject":"us_history","top_k":5}'
 
-# 3. Reset the profile again after the warm-up
+# 3. Reset that learner again after the warm-up
 curl -X POST http://localhost:8000/api/v1/student/reset
 
 # 4. Check that everything is healthy
 curl http://localhost:8000/health/ready
 curl http://localhost:8000/api/v1/graph/stats
 ```
+
+These resets reach only the API's `default` learner. The web interface sends a
+random learner ID per browser
+([#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)):
+to start it fresh, use **Reset Profile (Demo)** on the Assessment page or a
+private window.
 
 ---
 
@@ -256,11 +266,14 @@ curl http://localhost:8000/api/v1/graph/stats
 | --- | --- | --- | --- |
 | `/api/v1/ask` | POST | JSON: question, subject, top_k | Q&A with KG-aware RAG and the reranker |
 | `/api/v1/ask/stream` | POST | JSON: same as `/ask` | Streaming answer (SSE) |
-| `/api/v1/student/mastery` | POST | JSON: concept, correct | BKT mastery update |
-| `/api/v1/student/profile` | GET | none | Mastery levels, answer counts and bands |
-| `/api/v1/student/target-difficulty` | GET | query: concept | Difficulty for a concept |
-| `/api/v1/student/reset` | POST | none | Reset the profile for a demo |
-| `/api/v1/quiz/generate-adaptive` | POST | query: topic, subject, num_questions | Quiz generation with a difficulty band requested by prompt |
+| `/api/v1/student/mastery` | POST | JSON: concept, correct; query: student_id | BKT mastery update |
+| `/api/v1/student/profile` | GET | query: student_id | Mastery levels, answer counts and bands |
+| `/api/v1/student/target-difficulty` | GET | query: concept, student_id | Difficulty for a concept |
+| `/api/v1/student/reset` | POST | query: student_id | Reset the profile for a demo |
+| `/api/v1/quiz/generate-adaptive` | POST | query: topic, subject, num_questions, student_id | Quiz generation with a difficulty band requested by prompt |
 | `/api/v1/graph/stats` | GET | none | Knowledge-graph statistics |
 | `/api/v1/graph/data` | GET | query: subject, limit | Graph visualization data |
 | `/api/v1/subjects` | GET | none | Available subjects |
+
+`student_id` defaults to `default`, the learner of the curl calls above; the
+web interface sends its per-browser learner ID.

@@ -20,6 +20,13 @@ The full data-handling description is in
   The frontend's API key is public, so anyone who can load the frontend can
   read or change any learner profile. Never use names, emails or student
   numbers as learner IDs.
+- **A random learner ID per browser.** The interface draws one the first time
+  it is used and keeps it in the browser's localStorage, so visitors do not
+  see each other's progress
+  ([#350](https://github.com/MysterionRise/adaptive-knowledge-graph/issues/350)).
+  It is not an account: anyone who knows the ID can read or change that
+  learner, and it is sent in request URLs, so it can appear in access logs.
+  Clearing the site's data or a private window starts a new learner.
 - Remote LLM providers are not part of the default demo. A hosted model
   answers only when you configure one; see [Hosted model](#hosted-model).
 

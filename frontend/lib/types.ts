@@ -427,6 +427,12 @@ export interface RecommendationResponse {
 // Student profile
 // =============================================================================
 
+/**
+ * The band of a concept, decided by the API (rule `mastered-v1`): "mastered" needs at least
+ * 5 answers, at least 80% of them correct and a mastery level of at least 0.7.
+ */
+export type MasteryBand = 'mastered' | 'in_progress' | 'to_learn';
+
 export interface MasteryUpdateResponse {
   concept: string;
   previous_mastery: number;
@@ -434,6 +440,18 @@ export interface MasteryUpdateResponse {
   target_difficulty: Difficulty;
   total_attempts: number;
   bkt_p_known?: number | null;
+  /** Correct answers among `total_attempts` (absent from APIs before #350). */
+  correct_attempts?: number;
+  /** The concept's band after this answer (absent from APIs before #350). */
+  mastery_band?: MasteryBand;
+}
+
+/** One concept of a learner profile: the estimate, the answers it rests on and the band. */
+export interface ConceptProgress {
+  mastery_level: number;
+  attempts: number;
+  correct_attempts: number;
+  mastery_band: MasteryBand;
 }
 
 export interface StudentProfileResponse {
@@ -441,4 +459,6 @@ export interface StudentProfileResponse {
   overall_ability: number;
   mastery_levels: Record<string, number>;
   updated_at: string;
+  /** Per tracked concept (absent from APIs before #350, which sent `mastery_levels` only). */
+  concepts?: Record<string, ConceptProgress>;
 }
